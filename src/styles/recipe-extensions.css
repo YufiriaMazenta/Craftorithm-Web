@@ -1,0 +1,276 @@
+/* ---- 配方扩展键 ---- */
+/*
+ * auto_discover / world_conditions / remainders / result_processors 四个编辑器。
+ * 与触发器、物品组同一套卡片语言：1px 描边 + 应用底，不叠阴影。
+ */
+.recipe-id-effective {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-family: var(--font-mono);
+}
+
+/*
+ * 四个编辑器的共同节奏：说明 → 卡片 → 添加入口。
+ * 卡片之间 12px（各自是一组），卡片内部 8px（同一组里的字段）。
+ */
+.wc-editor,
+.rm-editor,
+.rp-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wc-editor > .field-hint,
+.rm-editor > .field-hint,
+.rp-editor > .field-hint {
+  margin: 0;
+}
+
+/* 添加入口靠左、随内容宽度，不撑满整行 —— 撑满会被读成输入框 */
+.wc-add-range,
+.rm-add,
+.rp-add-action {
+  align-self: flex-start;
+}
+
+.wc-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-app);
+}
+
+.wc-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wc-row-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wc-ranges {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/*
+ * 取值行：模式开关、标签 + 输入框、删除，同一条基线左右排列。
+ * 标签在输入框左侧而不是上方 —— 数字输入只有 4 到 5 位，标签占一整行
+ * 只会把这一段撑高。
+ */
+.wc-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wc-mode {
+  flex: none;
+}
+
+.wc-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wc-inline-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.wc-inline-input {
+  width: 96px;
+}
+
+/*
+ * 取值行的删除与卡片头的「移除条件」是两回事：前者只删这一组取值，
+ * 后者删掉整个条件。两个都用 btn-quiet 的 × 时并排出现会分不清谁是谁，
+ * 所以这一颗做成无边框的裸字符，只在 hover / 聚焦时显形。
+ */
+.wc-remove {
+  flex: none;
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-muted);
+  opacity: 0.55;
+  transition:
+    opacity 120ms ease,
+    color 120ms ease,
+    background 120ms ease;
+}
+
+.wc-remove:hover,
+.wc-remove:focus-visible {
+  opacity: 1;
+  color: var(--missing);
+  background: var(--surface-sunken);
+}
+
+.wc-custom-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.wc-custom-list li {
+  display: flex;
+  gap: 8px;
+  word-break: break-all;
+}
+
+.rm-rule {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-app);
+}
+
+.rm-rule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* 序号只用来对应「删除第几条」的无障碍标签，视觉上保持安静 */
+.rm-rule-index {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rm-rule-body {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.rm-rule-body .field {
+  min-width: 140px;
+}
+
+.rm-rule-hint {
+  margin: 8px 0 0;
+}
+
+.rm-replace {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.rp-card {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-app);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rp-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.rp-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 组件名旁边的一句话说明：用次级文字色，不与标识符抢 */
+.rp-doc {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rp-badge {
+  padding: 0 6px;
+  height: 20px;
+  line-height: 20px;
+  border-radius: 10px;
+  border: 1px solid var(--border-control);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+/* 卡片头部右端留给删除按钮，名称与徽标靠左 */
+.rp-card-head .btn {
+  margin-left: auto;
+}
+
+.rp-action {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-panel);
+}
+
+.rp-action-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.rp-action-head .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.rp-attributes {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 8px 10px 10px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rp-attributes legend {
+  padding: 0 4px;
+}
+
+.rp-attribute {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rp-attribute .field {
+  min-width: 120px;
+}

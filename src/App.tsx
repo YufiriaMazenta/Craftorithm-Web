@@ -7,6 +7,11 @@ import { ItemPackEditor } from './components/ItemPackEditor';
 import { TriggerEditor } from './components/TriggerEditor';
 import { GuiBench } from './components/GuiBench';
 import { RecipeFields } from './components/RecipeFields';
+import {
+  readRemainderSlot,
+  writeRemainderSlot,
+  type RemainderSlot,
+} from './components/RemaindersEditor';
 import { TypeNav } from './components/TypeNav';
 import { LanguageMenu } from './components/LanguageMenu';
 import { Footer } from './components/Footer';
@@ -22,6 +27,8 @@ import {
   type ParseMessage,
 } from './lib/recipeParser';
 import { detectImportKind } from './lib/importRouter';
+import { scanServerDirectory, sortScanned } from './lib/serverDirectory';
+import { invalidationsOnTypeChange } from './lib/typeChangeNotice';
 import { downloadWorkspaceZip } from './lib/exportWorkspace';
 import {
   activeTab as findActiveTab,
@@ -76,10 +83,11 @@ import type { ItemPack, RecipeDraft, RecipeTypeId, SlotValue, TriggerDraft } fro
 
 type MobileStep = 'type' | 'edit' | 'export';
 
-/** 配方槽位，或物品组里的某个物品（itemIndex 为 -1 表示追加）。 */
+/** 配方槽位、物品组里的某个物品（itemIndex 为 -1 表示追加），或剩余材料条目里的材料。 */
 type PickerTarget =
   | { scope: 'recipe'; address: SlotAddress }
-  | { scope: 'pack'; packIndex: number; itemIndex: number };
+  | { scope: 'pack'; packIndex: number; itemIndex: number }
+  | { scope: 'remainder'; slot: RemainderSlot };
 
 interface PickerState {
   target: PickerTarget;
@@ -496,7 +504,18 @@ export default function App() {
       } satisfies RecipeTab);
     }, 'changeType');
     setImportWarnings([]);
-    if (lost > 0) notify(t('toast.typeChangedLost', { count: lost }));
+    /*
+     * 丢材料是「少了东西」，配置失效是「东西还在但插件不会用」。
+     * 后者更隐蔽：界面上还看得到，所以要单独点出来。
+     */
+    const invalid = invalidationsOnTypeChange(draft, type);
+    if (invalid.length > 0) {
+      notify(
+        invalid.map((kind) => t(`toast.typeChangedInvalid.${kind}` as MessageKey)).join(' '),
+      );
+    } else if (lost > 0) {
+      notify(t('toast.typeChangedLost', { count: lost }));
+    }
     /*
      * 换类型本身不转场。宽屏三列一直都在，换的只是中间那一列的内容，
      * 整块工作区跟着交接反而像界面顿了一下。
@@ -536,6 +555,11 @@ export default function App() {
     setPicker({ target: { scope: 'recipe', address }, label, origin });
   }
 
+  function openRemainderSlot(slot: RemainderSlot, label: string, origin: PickerOrigin | null) {
+    setPickerLeaving(false);
+    setPicker({ target: { scope: 'remainder', slot }, label, origin });
+  }
+
   function openPackItem(packIndex: number, itemIndex: number, origin: PickerOrigin | null) {
     const pack = itemPacks[packIndex];
     setPickerLeaving(false);
@@ -571,6 +595,15 @@ export default function App() {
 
     if (target.scope === 'recipe') {
       setDraft((current) => writeSlot(current, target.address, value));
+      closePicker();
+      return;
+    }
+
+    if (target.scope === 'remainder') {
+      setDraft((current) => ({
+        ...current,
+        remainders: writeRemainderSlot(current.remainders, target.slot, value),
+      }));
       closePicker();
       return;
     }
@@ -666,6 +699,30 @@ export default function App() {
     return true;
   }
 
+  /**
+   * 导入一个目录（服务端根目录 / plugins/ / Craftorithm 数据目录）。
+   *
+   * 与 importFiles 的区别：这里先让 scanServerDirectory 定位数据目录，只导入
+   * recipes/、triggers/ 与 item_packs.yml 三个位置的文件，其余（config.yml、
+   * 其它插件的目录）一律不碰。
+   */
+  async function importDirectory(files: File[]) {
+    const scan = scanServerDirectory(files);
+    if (scan.files.length === 0) {
+      notify(t('toast.serverNothingFound'));
+      return;
+    }
+    const ordered = sortScanned(scan.files);
+    let ok = 0;
+    for (const entry of ordered) {
+      if (await importFile(entry.file)) ok += 1;
+    }
+    const skipped = ordered.length - ok;
+    const parts: string[] = [t('toast.serverImported', { count: ok, root: scan.dataRoot })];
+    if (skipped > 0) parts.push(t('toast.importSkipped', { count: skipped }));
+    notify(parts.join(' '));
+  }
+
   /** 批量导入：逐个走 importFile，最后只报一次总数。 */
   async function importFiles(files: File[]) {
     let ok = 0;
@@ -708,9 +765,11 @@ export default function App() {
       ? null
       : picker.target.scope === 'recipe'
         ? readSlot(draft, picker.target.address)
-        : picker.target.itemIndex === -1
-          ? null
-          : itemPacks[picker.target.packIndex]?.items[picker.target.itemIndex] ?? null;
+        : picker.target.scope === 'remainder'
+          ? readRemainderSlot(draft.remainders, picker.target.slot)
+          : picker.target.itemIndex === -1
+            ? null
+            : itemPacks[picker.target.packIndex]?.items[picker.target.itemIndex] ?? null;
 
   return (
     <div className="app">
@@ -850,7 +909,11 @@ export default function App() {
       */}
       {workspace.tabs.length === 0 && view !== 'packs' ? (
         <main id="workbench" tabIndex={-1} className="workspace workspace-single">
-          <StartScreen onNewRecipe={newRecipeTab} onImportFiles={(files) => void importFiles(files)} />
+          <StartScreen
+            onNewRecipe={newRecipeTab}
+            onImportFiles={(files) => void importFiles(files)}
+            onImportDirectory={(files) => void importDirectory(files)}
+          />
         </main>
       ) : null}
 
@@ -923,6 +986,7 @@ export default function App() {
                   itemPacks={itemPacks}
                   onChange={setDraft}
                   onOpenSlot={openSlot}
+                  onOpenRemainderSlot={openRemainderSlot}
                 />
               </div>
             </section>
@@ -1006,11 +1070,25 @@ export default function App() {
           slotLabel={picker.label}
           origin={picker.origin}
           value={pickerValue}
+          /*
+           * 物品组条目上的数量插件不会读（ItemPack 注释里写明会被忽略），
+           * 因此不开放数量输入；标签与物品组引用则是插件支持的（1.16.x 起）。
+           */
           allowAmount={
-            picker.target.scope === 'recipe' ? allowsAmount(draft, picker.target.address) : true
+            picker.target.scope === 'recipe' ? allowsAmount(draft, picker.target.address) : false
           }
-          /* 物品组内部只能是具体物品，不能再嵌套标签或其他组 */
-          allowGroups={picker.target.scope === 'recipe' ? allowsGroups(picker.target.address) : false}
+          allowGroups={
+            picker.target.scope === 'recipe'
+              ? allowsGroups(picker.target.address)
+              : /* 剩余材料的 item 只能是具体物品：插件用 matchItem 取唯一物品 */
+                picker.target.scope === 'remainder'
+                ? picker.target.slot.field === 'ingredient'
+                : true
+          }
+          /* 正在编辑的那个组不能引用自己：插件会判定成环，整组加载失败 */
+          excludePack={
+            picker.target.scope === 'pack' ? itemPacks[picker.target.packIndex]?.name : undefined
+          }
           itemPacks={itemPacks}
           leaving={pickerLeaving}
           onCommit={commitSlot}

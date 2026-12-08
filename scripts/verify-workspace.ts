@@ -26,6 +26,7 @@ import { loadWorkspace, saveWorkspace, clearWorkspace } from '../src/lib/workspa
 import { buildWorkspaceFiles } from '../src/lib/exportWorkspace';
 import { detectImportKind } from '../src/lib/importRouter';
 import { createDraft } from '../src/lib/recipeDraft';
+import { scanServerDirectory, sortScanned } from '../src/lib/serverDirectory';
 
 let failed = 0;
 let passed = 0;
@@ -322,6 +323,99 @@ check(
   ['recipes/sword.yml', 'recipes/sword-2.yml'],
 );
 check('空工作区导出为空', buildWorkspaceFiles(emptyWorkspace()).size, 0);
+
+// ---------- 服务端目录识别 ----------
+/*
+ * 用户手上是三种层级的目录，指向同一批文件：服务端根目录、plugins/、
+ * plugins/Craftorithm/。三种都必须能直接选，且只收那三个位置的文件。
+ */
+function fakeFile(relativePath: string): File {
+  const name = relativePath.split('/').pop() ?? relativePath;
+  return { name, webkitRelativePath: relativePath } as unknown as File;
+}
+
+const tree = [
+  fakeFile('server/server.properties'),
+  fakeFile('server/config.yml'),
+  fakeFile('server/plugins/Craftorithm/config.yml'),
+  fakeFile('server/plugins/Craftorithm/item_packs.yml'),
+  fakeFile('server/plugins/Craftorithm/recipes/shaped.yml'),
+  fakeFile('server/plugins/Craftorithm/recipes/anvil.yml'),
+  fakeFile('server/plugins/Craftorithm/triggers/events.yml'),
+  fakeFile('server/plugins/Craftorithm/menus/custom/menu.yml'),
+  fakeFile('server/plugins/OtherPlugin/config.yml'),
+  fakeFile('server/world/level.dat'),
+];
+
+const fromRoot = scanServerDirectory(tree);
+check('服务端根目录：识别为 server', fromRoot.level, 'server');
+check('服务端根目录：数据目录是 plugins/Craftorithm/', fromRoot.dataRoot, 'server/plugins/Craftorithm/');
+check(
+  '服务端根目录：只收 recipes / triggers / item_packs',
+  fromRoot.files.map((f) => f.kind).sort(),
+  ['itemPacks', 'recipe', 'recipe', 'triggers'],
+);
+check(
+  '服务端根目录：不碰 config.yml 与其它插件',
+  fromRoot.files.some((f) => f.dataPath === 'config.yml' || f.dataPath.startsWith('menus/')),
+  false,
+);
+/*
+   * 目录里的 YAML 一共 8 个：server.properties 不是 YAML，不计入；
+   * config.yml（两处）、menus/custom/menu.yml、OtherPlugin/config.yml 都不是数据文件。
+   */
+check('服务端根目录：统计的 YAML 总数含未识别文件', fromRoot.yamlTotal, 8);
+
+// 选 plugins/：第一段是 plugins，路径里没有 plugins/craftorithm/ 前缀可切
+const fromPlugins = scanServerDirectory(
+  tree.map((f) => {
+    const p = (f as File & { webkitRelativePath: string }).webkitRelativePath;
+    return fakeFile(p.replace(/^server\/plugins\//, 'plugins/'));
+  }),
+);
+check('plugins/ 目录：识别为 plugins', fromPlugins.level, 'plugins');
+check(
+  'plugins/ 目录：同样只收三个位置',
+  fromPlugins.files.map((f) => f.kind).sort(),
+  ['itemPacks', 'recipe', 'recipe', 'triggers'],
+);
+check('plugins/ 目录：数据目录是 plugins/Craftorithm/', fromPlugins.dataRoot, 'plugins/Craftorithm/');
+
+// 选数据目录本身
+const fromData = scanServerDirectory(
+  tree.map((f) => {
+    const p = (f as File & { webkitRelativePath: string }).webkitRelativePath;
+    return fakeFile(p.replace(/^server\/plugins\/Craftorithm\//, 'Craftorithm/'));
+  }),
+);
+check('数据目录：识别为 data', fromData.level, 'data');
+check(
+  '数据目录：只收三个位置',
+  fromData.files.map((f) => f.kind).sort(),
+  ['itemPacks', 'recipe', 'recipe', 'triggers'],
+);
+
+// 导入顺序：物品组是全局的一份，先导入它
+check(
+  '导入顺序：物品组在最前',
+  sortScanned(fromRoot.files).map((f) => f.kind),
+  ['itemPacks', 'recipe', 'recipe', 'triggers'],
+);
+
+// 选了无关目录：什么都不收，并且要说清楚
+const nothing = scanServerDirectory([
+  fakeFile('docs/readme.yml'),
+  fakeFile('docs/notes.yaml'),
+]);
+check('无关目录：没有文件', nothing.files.length, 0);
+check('无关目录：层级未知', nothing.level, 'unknown');
+
+// 大小写与反斜杠：Windows 上真实路径的两种形态
+const windowsStyle = scanServerDirectory([
+  fakeFile('Server\\Plugins\\Craftorithm\\Recipes\\Sword.yml'),
+  fakeFile('Server\\Plugins\\Craftorithm\\item_packs.yml'),
+]);
+check('反斜杠路径能识别', windowsStyle.files.map((f) => f.kind).sort(), ['itemPacks', 'recipe']);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

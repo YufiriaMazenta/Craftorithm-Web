@@ -1,10 +1,13 @@
 /**
- * Craftorithm 脚本词法分析，对齐 crypticlib 1.20.2.3 ScriptLexer 的行为。
+ * Craftorithm 脚本词法分析，对齐 crypticlib 26.11.17 ScriptLexer 的行为。
  *
  * 与插件一致的点：
  * - `//` 到行尾是注释
  * - 双引号字符串，串内 `${name}` 仍是内插，`\` 转义
- * - 数字含小数点则为浮点
+ * - 字符串可以跨行：词法器只在读到源码末尾仍无收尾引号时报错
+ * - `${` 后面必须是「标识符 + `}`」，空名字或缺 `}` 都会让插件加载失败
+ * - 数字含小数点则为浮点，小数点后可以没有数字（`10.` 合法）
+ * - 整数可以带 `L` / `l` 后缀表示 long，浮点不能
  * - 标识符 [A-Za-z_][A-Za-z0-9_]*
  * - 关键字含 `var`（新增的变量声明）
  * - 运算符按长优先：== != >= <= && || 再到 ! > < = + - * / %
@@ -19,8 +22,9 @@
  * - 模块限定从 `math.max` 改成 `math:max`。
  *
  * 与插件不同的点（编辑器需要，不影响语义）：
- * - 出错不抛异常，而是产出 error token，让高亮和校验都能继续往下走
+ * - 出错不抛异常，而是记录错误并继续往后切，让高亮和校验都能继续往下走
  * - 每个 token 带 start/end 偏移，供高亮分段使用
+ * - 串内换行也计入行号（插件的 readString 不加行号，后续报错的行号会偏）
  */
 
 export type TokenType =
@@ -99,20 +103,42 @@ export function tokenize(source: string): TokenizeResult {
   let pos = 0;
   let line = 1;
 
-  function push(type: TokenType, start: number, end: number, value?: string) {
+  function push(
+    type: TokenType,
+    start: number,
+    end: number,
+    value?: string,
+    tokenLine: number = line,
+  ) {
     tokens.push({
       type,
       text: source.slice(start, end),
       value: value ?? source.slice(start, end),
       start,
       end,
-      line,
+      line: tokenLine,
     });
   }
 
-  function fail(message: string, start: number, end: number) {
-    errors.push({ message, start, end, line });
-    push("error", start, end);
+  /** 记录一个词法错误并产出 error token。 */
+  function fail(
+    message: string,
+    start: number,
+    end: number,
+    tokenLine: number = line,
+  ) {
+    errors.push({ message, start, end, line: tokenLine });
+    push("error", start, end, undefined, tokenLine);
+  }
+
+  /** 只记录错误、不产出 error token：用于字符串内部，串本身仍要正常高亮。 */
+  function report(
+    message: string,
+    start: number,
+    end: number,
+    tokenLine: number = line,
+  ) {
+    errors.push({ message, start, end, line: tokenLine });
   }
 
   while (pos < source.length) {
@@ -142,15 +168,17 @@ export function tokenize(source: string): TokenizeResult {
       continue;
     }
 
-    // 字符串，可能含 ${} 内插
+    // 字符串，可能含 ${} 内插；插件允许串内换行
     if (ch === '"') {
       const start = pos;
+      const startLine = line;
       pos += 1;
       let terminated = false;
       while (pos < source.length) {
         const cur = source[pos];
         if (cur === "\\" && pos + 1 < source.length) {
           // 转义序列整体跳过，避免 \" 被当成收尾引号
+          if (source[pos + 1] === "\n") line += 1;
           pos += 2;
           continue;
         }
@@ -159,35 +187,51 @@ export function tokenize(source: string): TokenizeResult {
           terminated = true;
           break;
         }
-        if (cur === "\n") break;
+        if (cur === "$" && source[pos + 1] === "{") {
+          /*
+           * 插件词法器在这里直接抛异常：${ 后面必须是「标识符 + }」。
+           * 两种写法都让整份脚本加载失败，因此各自记一条错误，位置落在 ${ 上。
+           */
+          let nameEnd = pos + 2;
+          while (nameEnd < source.length && isAlphaNumeric(source[nameEnd])) {
+            nameEnd += 1;
+          }
+          if (nameEnd >= source.length || source[nameEnd] !== "}") {
+            report("script.err.interpNotClosed", pos, nameEnd);
+          } else if (nameEnd === pos + 2) {
+            report("script.err.interpEmpty", pos, nameEnd + 1);
+            nameEnd += 1;
+          } else {
+            nameEnd += 1;
+          }
+          pos = nameEnd;
+          continue;
+        }
+        if (cur === "\n") line += 1;
         pos += 1;
       }
       if (!terminated) {
-        fail("script.err.unterminatedString", start, pos);
+        // 插件报的是串的起始行
+        fail("script.err.unterminatedString", start, pos, startLine);
         continue;
       }
       // 字符串整体作为一个 token，内插部分由高亮层再切
-      push("string", start, pos, source.slice(start + 1, pos - 1));
+      push("string", start, pos, source.slice(start + 1, pos - 1), startLine);
       continue;
     }
 
-    // 数字
+    // 数字：整数 / 浮点 / 带 L 后缀的 long
     if (isDigit(ch)) {
       const start = pos;
-      let sawDot = false;
-      while (pos < source.length) {
-        const cur = source[pos];
-        if (isDigit(cur)) {
-          pos += 1;
-          continue;
-        }
-        if (cur === "." && !sawDot && isDigit(source[pos + 1] ?? "")) {
-          sawDot = true;
-          pos += 1;
-          continue;
-        }
-        break;
+      while (pos < source.length && isDigit(source[pos])) pos += 1;
+      // 小数点后可以没有数字：`10.` 在插件里是合法浮点，`10.foo()` 则是浮点后跟标识符
+      const isFloat = source[pos] === ".";
+      if (isFloat) {
+        pos += 1;
+        while (pos < source.length && isDigit(source[pos])) pos += 1;
       }
+      // L 后缀只认整数；`1.5L` 会被切成浮点 + 标识符，插件同样如此
+      if (!isFloat && (source[pos] === "L" || source[pos] === "l")) pos += 1;
       push("number", start, pos);
       continue;
     }
@@ -250,6 +294,33 @@ export interface InterpSegment {
   type: "string" | "string-escape" | "interp-delim" | "interp-name";
   start: number;
   end: number;
+}
+
+/**
+ * 光标是否落在字符串字面量内部（不含内插表达式）。
+ *
+ * 与 tokenize 用同一条跳串规则：转义序列整体跳过，串内换行不结束字符串。
+ * 补全与签名提示都问这一个函数，避免三处各写一份导致边界漂移。
+ */
+export function insideString(source: string, caret: number): boolean {
+  let inside = false;
+  for (let i = 0; i < caret; i += 1) {
+    const ch = source[i];
+    if (inside) {
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') inside = false;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      while (i < caret && source[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === '"') inside = true;
+  }
+  return inside;
 }
 
 /**

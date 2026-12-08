@@ -4,9 +4,12 @@ import { ItemSlot } from './ItemSlot';
 import { sameAddress, slotKey, type SlotAddress } from '../lib/slotAddress';
 import { usePackItems } from '../lib/usePackItems';
 import { originOf, type PickerOrigin } from '../lib/pickerOrigin';
-import { fileNameUsableAsRecipeId } from '../lib/validateRecipe';
+import { effectiveRecipeId, fileNameUsableAsRecipeId } from '../lib/validateRecipe';
 import { Field } from './primitives/Field';
 import { NumberField } from './primitives/NumberField';
+import { AutoDiscoverEditor, WorldConditionsEditor } from './WorldConditionsEditor';
+import { RemaindersEditor, type RemainderSlot } from './RemaindersEditor';
+import { ResultProcessorsEditor } from './ResultProcessorsEditor';
 import { useI18n } from '../i18n';
 import type { MessageKey, Translate } from '../i18n';
 
@@ -18,6 +21,12 @@ interface RecipeFieldsProps {
   itemPacks: ItemPack[];
   onChange: (draft: RecipeDraft) => void;
   onOpenSlot: (address: SlotAddress, label: string, origin: PickerOrigin | null) => void;
+  /** 打开剩余材料条目的物品选择器（ingredient 或 replace 的 item） */
+  onOpenRemainderSlot: (
+    slot: RemainderSlot,
+    label: string,
+    origin: PickerOrigin | null,
+  ) => void;
 }
 
 const CRAFTING_CATEGORIES: CraftingBookCategory[] = ['building', 'redstone', 'equipment', 'misc'];
@@ -31,10 +40,14 @@ export function RecipeFields({
   itemPacks,
   onChange,
   onOpenSlot,
+  onOpenRemainderSlot,
 }: RecipeFieldsProps) {
   const { t } = useI18n();
   const layout = getRecipeType(draft.type).layout;
   const needsRecipeId = !fileNameUsableAsRecipeId(draft.fileName);
+  const effectiveId = effectiveRecipeId(draft);
+  const fileBase = draft.fileName.trim().replace(/\.yml$/, '');
+  const derivedFromFileName = draft.recipeId.trim() ? '' : effectiveId;
   const isCrafting = layout === 'shaped' || layout === 'shapeless';
   const supportsCopyComponents = layout === 'anvil' || draft.type === 'vanilla_smithing_transform';
   const packItems = usePackItems(itemPacks);
@@ -43,7 +56,8 @@ export function RecipeFields({
     <>
       <hr className="section-divider" />
       <h3 className="section-label">{t('fields.section')}</h3>
-      <div className="field-grid">
+      {/* 文件名、分组、配方书分类是同一件事：这份配方叫什么、归在哪。固定三列同行 */}
+      <div className="field-grid field-grid-identity">
         <Field
           label={t('fields.fileName')}
           htmlFor="field-file-name"
@@ -58,8 +72,9 @@ export function RecipeFields({
         </Field>
 
         {/*
-          插件没有 recipe_id 时用文件名当配方 ID。文件名不合法时这个字段是必填项，
-          已经填过则一直显示，避免用户改好文件名后字段突然消失、值却还在导出。
+          插件没有 recipe_id 时用文件名推导配方 ID（减号换成下划线并转小写）。
+          推导结果不合法时这个字段是必填项，已经填过则一直显示，避免用户改好
+          文件名后字段突然消失、值却还在导出。
         */}
         {needsRecipeId || draft.recipeId.trim() ? (
           <Field
@@ -87,6 +102,52 @@ export function RecipeFields({
             onChange={(event) => onChange({ ...draft, group: event.target.value })}
           />
         </Field>
+
+        {/*
+          配方书分类紧跟分组：两者都是「配方在游戏里怎么归类」，放在同一横线组
+          里读起来是一件事。工作台与烧炼的可选值不同，但键与说明完全一样，
+          所以合成一个字段，按当前布局给选项。
+        */}
+        {isCrafting || layout === 'smelting' ? (
+          <Field
+            label={t('fields.bookCategory')}
+            htmlFor="field-book-category"
+            hint={t('fields.bookCategoryHint')}
+          >
+            <select
+              id="field-book-category"
+              className="select"
+              value={isCrafting ? draft.craftingCategory : draft.cookingCategory}
+              onChange={(event) =>
+                onChange(
+                  isCrafting
+                    ? { ...draft, craftingCategory: event.target.value as CraftingBookCategory | '' }
+                    : { ...draft, cookingCategory: event.target.value as CookingBookCategory | '' },
+                )
+              }
+            >
+              <option value="">{t('fields.unspecified')}</option>
+              {(isCrafting ? CRAFTING_CATEGORIES : COOKING_CATEGORIES).map((value) => (
+                <option key={value} value={value}>
+                  {t(`category.${isCrafting ? 'crafting' : 'cooking'}.${value}` as MessageKey)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
+
+        {/*
+          插件真正注册时用的名字。文件名里的大写与减号会被插件改写，
+          触发器的 recipes 引用的是改写后的 key，所以必须让用户看见它。
+        */}
+        {effectiveId ? (
+          <p className="field-hint recipe-id-effective">
+            {t('fields.recipeIdEffective', { id: effectiveId })}
+            {derivedFromFileName && derivedFromFileName !== fileBase ? (
+              <> · {t('fields.recipeIdDerivedNote')}</>
+            ) : null}
+          </p>
+        ) : null}
 
         {layout === 'smelting' ? (
           <>
@@ -131,51 +192,6 @@ export function RecipeFields({
           </Field>
         ) : null}
 
-        {isCrafting ? (
-          <Field
-            label={t('fields.bookCategory')}
-            htmlFor="field-crafting-category"
-            hint={t('fields.bookCategoryHint')}
-          >
-            <select
-              id="field-crafting-category"
-              className="select"
-              value={draft.craftingCategory}
-              onChange={(event) =>
-                onChange({ ...draft, craftingCategory: event.target.value as CraftingBookCategory | '' })
-              }
-            >
-              <option value="">{t('fields.unspecified')}</option>
-              {CRAFTING_CATEGORIES.map((value) => (
-                <option key={value} value={value}>
-                  {t(`category.crafting.${value}` as MessageKey)}
-                </option>
-              ))}
-            </select>
-          </Field>
-        ) : null}
-
-        {layout === 'smelting' ? (
-          <Field
-            label={t('fields.bookCategory')}
-            htmlFor="field-cooking-category"
-            hint={t('fields.bookCategoryHint')}
-          >
-            <select
-              id="field-cooking-category"
-              className="select"
-              value={draft.cookingCategory}
-              onChange={(event) => onChange({ ...draft, cookingCategory: event.target.value as CookingBookCategory | '' })}
-            >
-              <option value="">{t('fields.unspecified')}</option>
-              {COOKING_CATEGORIES.map((value) => (
-                <option key={value} value={value}>
-                  {t(`category.cooking.${value}` as MessageKey)}
-                </option>
-              ))}
-            </select>
-          </Field>
-        ) : null}
       </div>
 
       {isCrafting ? (
@@ -215,6 +231,28 @@ export function RecipeFields({
           <CopyComponentsEditor draft={draft} onChange={onChange} t={t} />
         </>
       ) : null}
+
+      <hr className="section-divider" />
+      <h3 className="section-label">{t('autoDiscover.section')}</h3>
+      {/* 区块标题已经说明这是什么，编辑器里不再重复一遍标签 */}
+      <AutoDiscoverEditor draft={draft} onChange={onChange} />
+
+      <hr className="section-divider" />
+      <h3 className="section-label">{t('worldConditions.section')}</h3>
+      <WorldConditionsEditor draft={draft} onChange={onChange} />
+
+      <hr className="section-divider" />
+      <h3 className="section-label">{t('remainders.section')}</h3>
+      <RemaindersEditor
+        draft={draft}
+        itemPacks={itemPacks}
+        onChange={onChange}
+        onOpenSlot={onOpenRemainderSlot}
+      />
+
+      <hr className="section-divider" />
+      <h3 className="section-label">{t('processors.section')}</h3>
+      <ResultProcessorsEditor draft={draft} onChange={onChange} />
     </>
   );
 }
@@ -288,7 +326,7 @@ function CopyComponentsEditor({
       {custom.length > 0 ? (
         <div className="chip-row" style={{ marginTop: 8 }}>
           {custom.map((rule) => (
-            <span key={rule} className="chip">
+            <span key={rule} className="chip is-static">
               {rule}
               <button
                 type="button"

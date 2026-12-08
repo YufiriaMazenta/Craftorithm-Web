@@ -1,9 +1,10 @@
 /**
- * 脚本语法检测，对齐 crypticlib 1.20.2.3 的 ScriptLexer / ScriptParser / VM。
+ * 脚本语法检测，对齐 crypticlib 26.11.17 的 ScriptLexer / ScriptParser / VM。
  *
  * 覆盖范围对齐 ScriptParser 会抛异常的位置：
  * - 未闭合的字符串 / 括号
  * - if 块缺 endif、孤立的 elseif / else / endif
+ * - 一行多条语句、连写比较、括号内换行、逗号与赋值号位置（checkStatementShape）
  * - `:` 后缺函数名、模块限定调用没带括号（新 parser 直接抛异常）
  * - `.` 后不是方法调用
  * - 未知函数名、未知模块名
@@ -143,19 +144,30 @@ export function validateScript(
   }
 
   // ---- if / endif 配对 ----
-  const blockStack: Token[] = [];
+  const blockStack: { token: Token; hasElse: boolean }[] = [];
   for (const token of tokens) {
     if (token.type !== "keyword") continue;
     if (token.value === "if") {
-      blockStack.push(token);
+      blockStack.push({ token, hasElse: false });
     } else if (token.value === "elseif" || token.value === "else") {
-      if (blockStack.length === 0) {
+      const open = blockStack[blockStack.length - 1];
+      if (!open) {
         issues.push(
           issue("error", "script.err.orphanBranch", token, {
             keyword: token.value,
           }),
         );
+        continue;
       }
+      // 插件的 parseIfBody 在 else 之后只认 endif
+      if (open.hasElse) {
+        issues.push(
+          issue("error", "script.err.branchAfterElse", token, {
+            keyword: token.value,
+          }),
+        );
+      }
+      if (token.value === "else") open.hasElse = true;
     } else if (token.value === "endif") {
       if (blockStack.length === 0) {
         issues.push(issue("error", "script.err.orphanEndif", token));
@@ -165,7 +177,7 @@ export function validateScript(
     }
   }
   for (const unclosed of blockStack) {
-    issues.push(issue("error", "script.err.missingEndif", unclosed));
+    issues.push(issue("error", "script.err.missingEndif", unclosed.token));
   }
 
   // ---- 函数名 / 模块名 / 变量名 / 实参个数 ----
@@ -341,6 +353,9 @@ export function validateScript(
       }
     }
   }
+
+  // ---- 语句形状：一行一条语句、括号内不换行等 ----
+  checkStatementShape(tokens, issues);
 
   // ---- 条件必须产出布尔值，按组合方式分两套规则 ----
   if (options.context === "condition") {
@@ -761,3 +776,355 @@ function groupByLine(tokens: Token[]): Token[][] {
   if (current.length > 0) lines.push(current);
   return lines;
 }
+
+const COMPARISON_OPERATORS = new Set(["==", "!=", ">", ">=", "<", "<="]);
+const LOGICAL_OPERATORS = new Set(["&&", "||"]);
+const ADDITIVE_OPERATORS = new Set(["+", "-", "*", "/", "%"]);
+
+/** 下一个不是注释的 token；没有则返回 undefined。 */
+function nextMeaningful(tokens: Token[], index: number): Token | undefined {
+  for (let i = index + 1; i < tokens.length; i += 1) {
+    if (tokens[i].type !== "comment") return tokens[i];
+  }
+  return undefined;
+}
+
+/**
+ * 逐行检查语句形状：只报插件 parser 一定会抛异常的写法。
+ *
+ * 依据是 ScriptParser 的递归下降结构：
+ *   statement  = if | return | var 赋值 | 直接赋值 | expression NEWLINE
+ *   expression = or( "||" and )* ; and = comparison( "&&" comparison )*
+ *   comparison = additive ( 比较符 additive )?   ← 至多一个比较符
+ *   unary      = ( "!" | "-" ) unary | call
+ *   call       = 名字 [":" 名字] ["(" args ")"] [方法链] | atom [方法链]
+ *   atom       = 字符串 | 数字 | 布尔 | 名字 | "(" expression ")"
+ *
+ * 这里只跟踪「操作数 / 运算符 / 分隔符」三类角色，不做类型推导，
+ * 因此不会因为猜错语义而误报。六条规则：
+ *
+ * 1. 一行只能有一条语句：表达式写完后必须换行。
+ * 2. 括号里不能换行：parser 的括号分支不会跳过 NEWLINE。
+ * 3. 比较符至多一个：连写比较会让 parser 落到 Expected end of line。
+ * 4. 操作数不能相邻，逗号只能写在调用的括号里。
+ * 5. 赋值号只能紧跟语句开头的变量名。
+ * 6. 运算符、逗号、点号、冒号出现的位置必须缺操作数。
+ *
+ * 与主循环的重叠处（var 形状、冒号后缺名字、方法名后缺括号、多余右括号）
+ * 一律静默：那些已经由主循环报过，再报一次只是噪声。
+ */
+function checkStatementShape(tokens: Token[], issues: ScriptIssue[]) {
+  let depth = 0;
+  let expectOperand = true;
+  let comparisonSeen = false;
+  let optionalReturn = false;
+  let suppressLine = false;
+  let freshParen = false;
+  let lineHasTokens = false;
+  let lineCount = 0;
+  let headIsVar = false;
+  let prevIndex = -1;
+  let pendingMethodName = false;
+  let pendingMethodParen = false;
+  let pendingColonName = false;
+  let pendingColonParen = false;
+  // else / endif 必须独占一行，这一行不要求表达式
+  let blockKeywordLine = false;
+  // 括号里是一个完整表达式，比较符计数要独立，出来时恢复外层的
+  const comparisonStack: boolean[] = [];
+  let lastDotIndex = -1;
+
+  const report = (key: string, token: Token) => {
+    if (suppressLine) return;
+    issues.push(issue("error", key, token));
+  };
+
+  /** 前面已经写完一个操作数，这里又来了一个：缺运算符 / 同行多语句。 */
+  const adjacent = (token: Token) => {
+    report(
+      depth === 0
+        ? "script.err.expectedEndOfLine"
+        : "script.err.missingOperator",
+      token,
+    );
+  };
+
+  const resetLine = () => {
+    depth = 0;
+    expectOperand = true;
+    comparisonSeen = false;
+    optionalReturn = false;
+    suppressLine = false;
+    freshParen = false;
+    lineHasTokens = false;
+    lineCount = 0;
+    headIsVar = false;
+    prevIndex = -1;
+    pendingMethodName = false;
+    pendingMethodParen = false;
+    pendingColonName = false;
+    pendingColonParen = false;
+    blockKeywordLine = false;
+  };
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token.type === "comment") continue;
+
+    if (token.type === "newline") {
+      if (depth > 0) {
+        // 报一次之后本行不再深究：后面多半是同一个未闭合括号的下游噪声
+        report("script.err.newlineInParens", token);
+      } else if (
+        lineHasTokens &&
+        expectOperand &&
+        !optionalReturn &&
+        !blockKeywordLine
+      ) {
+        // if 后面没写条件、或表达式停在运算符上，插件都会在 parseAtom 抛错
+        report("script.err.expectedOperand", token);
+      }
+      resetLine();
+      continue;
+    }
+
+    const prev = prevIndex >= 0 ? tokens[prevIndex] : undefined;
+    if (!lineHasTokens) {
+      lineHasTokens = true;
+      headIsVar = token.type === "keyword" && token.value === "var";
+    }
+    lineCount += 1;
+
+    // 词法错误 token 由 tokenize 那一轮报过，这里只占位
+    if (token.type === "error") {
+      prevIndex = i;
+      continue;
+    }
+
+    // ---- 方法链 / 模块限定：先看它们各自悬着的后续 token ----
+    if (pendingMethodName) {
+      pendingMethodName = false;
+      if (token.type === "identifier") {
+        pendingMethodParen = true;
+        expectOperand = false;
+        prevIndex = i;
+        continue;
+      }
+      report("script.err.expectedMethodName", token);
+      suppressLine = true;
+      prevIndex = i;
+      continue;
+    }
+    if (pendingMethodParen) {
+      pendingMethodParen = false;
+      if (!(token.type === "paren" && token.text === "(")) {
+        // 主循环会报 expectedMethodCall
+        suppressLine = true;
+      }
+    }
+    if (pendingColonName) {
+      pendingColonName = false;
+      if (token.type === "identifier") {
+        pendingColonParen = true;
+        expectOperand = false;
+        prevIndex = i;
+        continue;
+      }
+      // 主循环会报 expectedFunctionName
+      suppressLine = true;
+      prevIndex = i;
+      continue;
+    }
+    if (pendingColonParen) {
+      pendingColonParen = false;
+      if (!(token.type === "paren" && token.text === "(")) {
+        // 主循环会报 moduleCallNeedsParen
+        suppressLine = true;
+      }
+    }
+
+    if (token.type === "keyword") {
+      const atStatementStart = depth === 0 && lineCount === 1;
+      if (atStatementStart) {
+        if (token.value === "var") {
+          /*
+           * 主循环负责 var 的形状（名字 + `=`）。形状对时它不再报任何东西，
+           * 右边缺操作数就得由这里补上；形状不对时这里静默，避免同一个错误报两遍。
+           */
+          const name = tokens[i + 1];
+          const assign = tokens[i + 2];
+          const shaped =
+            name?.type === "identifier" &&
+            assign?.type === "operator" &&
+            assign.text === "=";
+          if (!shaped) suppressLine = true;
+          expectOperand = true;
+          comparisonSeen = false;
+        } else if (token.value === "return") {
+          expectOperand = true;
+          optionalReturn = true;
+          comparisonSeen = false;
+        } else if (token.value === "if" || token.value === "elseif") {
+          expectOperand = true;
+          comparisonSeen = false;
+        } else {
+          // else / endif 必须独占一行
+          const next = nextMeaningful(tokens, i);
+          if (next && next.type !== "newline") {
+            report("script.err.expectedEndOfLine", next);
+            suppressLine = true;
+          }
+          blockKeywordLine = true;
+        }
+      } else if (expectOperand) {
+        report("script.err.expectedOperand", token);
+      } else {
+        adjacent(token);
+      }
+      freshParen = false;
+      prevIndex = i;
+      continue;
+    }
+
+    if (token.type === "paren") {
+      if (token.text === "(") {
+        const isCall = prev?.type === "identifier" || prev?.type === "module";
+        if (!expectOperand && !isCall && prev?.type !== "error") {
+          adjacent(token);
+        }
+        depth += 1;
+        comparisonStack.push(comparisonSeen);
+        comparisonSeen = false;
+        freshParen = true;
+        expectOperand = true;
+      } else {
+        const wasFresh = freshParen;
+        if (depth === 0) {
+          // 主循环会报 unexpectedParen
+          suppressLine = true;
+        } else {
+          depth -= 1;
+          if (expectOperand && !wasFresh) {
+            report("script.err.expectedOperand", token);
+          }
+          expectOperand = false;
+          comparisonSeen = comparisonStack.pop() ?? false;
+        }
+        freshParen = false;
+      }
+      prevIndex = i;
+      continue;
+    }
+
+    if (token.type === "comma") {
+      if (depth === 0) {
+        report("script.err.commaOutsideCall", token);
+      } else if (expectOperand) {
+        report("script.err.expectedOperand", token);
+      }
+      // 逗号后是下一个实参，比较符计数重新开始
+      comparisonSeen = false;
+      freshParen = false;
+      expectOperand = true;
+      prevIndex = i;
+      continue;
+    }
+
+    if (token.type === "dot") {
+      if (expectOperand) {
+        report("script.err.expectedOperand", token);
+      } else {
+        pendingMethodName = true;
+        lastDotIndex = i;
+      }
+      freshParen = false;
+      prevIndex = i;
+      continue;
+    }
+
+    if (token.type === "colon") {
+      if (expectOperand) {
+        report("script.err.expectedOperand", token);
+      } else if (prev?.type === "identifier" || prev?.type === "module") {
+        pendingColonName = true;
+      } else {
+        adjacent(token);
+      }
+      freshParen = false;
+      prevIndex = i;
+      continue;
+    }
+
+    if (token.type === "operator") {
+      const text = token.text;
+      if (text === "=") {
+        const afterHeadName = lineCount === 2 && prev?.type === "identifier";
+        const afterVarName =
+          headIsVar && lineCount === 3 && prev?.type === "identifier";
+        if (!(depth === 0 && (afterHeadName || afterVarName))) {
+          report("script.err.unexpectedAssign", token);
+        }
+        comparisonSeen = false;
+        expectOperand = true;
+      } else if (COMPARISON_OPERATORS.has(text)) {
+        if (expectOperand) {
+          report("script.err.expectedOperand", token);
+        } else if (comparisonSeen) {
+          report("script.err.chainedComparison", token);
+        } else {
+          comparisonSeen = true;
+        }
+        expectOperand = true;
+      } else if (LOGICAL_OPERATORS.has(text)) {
+        if (expectOperand) {
+          report("script.err.expectedOperand", token);
+        }
+        comparisonSeen = false;
+        expectOperand = true;
+      } else if (text === "!") {
+        // 一元 ! 只在操作数位置成立；a !b 是 Expected end of line
+        if (!expectOperand) {
+          adjacent(token);
+        }
+      } else if (text === "-") {
+        // 减号既是二元也是一元，两种位置都要求后面是操作数
+        expectOperand = true;
+      } else if (ADDITIVE_OPERATORS.has(text)) {
+        if (expectOperand) {
+          report("script.err.expectedOperand", token);
+        }
+        expectOperand = true;
+      }
+      freshParen = false;
+      prevIndex = i;
+      continue;
+    }
+
+    // 剩下的都是操作数：标识符 / 模块名 / 数字 / 布尔 / 字符串
+    if (!expectOperand) {
+      adjacent(token);
+    } else {
+      expectOperand = false;
+    }
+    freshParen = false;
+    prevIndex = i;
+  }
+
+  /*
+   * 源码末尾没有换行 token，而插件会补一个 NEWLINE 再交给 parser，
+   * 所以「停在操作数位置」和「停在点号后」在末尾同样是错误。
+   */
+  if (pendingMethodName && lastDotIndex >= 0) {
+    report("script.err.expectedMethodName", tokens[lastDotIndex]);
+  } else if (
+    lineHasTokens &&
+    depth === 0 &&
+    expectOperand &&
+    !optionalReturn &&
+    !blockKeywordLine &&
+    prevIndex >= 0
+  ) {
+    report("script.err.expectedOperand", tokens[prevIndex]);
+  }
+}
+

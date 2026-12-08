@@ -39,6 +39,21 @@
   font-size: 12px;
 }
 
+/*
+ * 选服务端目录是这一页真正的主操作（一次把整个服务器的配置导进来），
+ * 与上面三个「单个文件 / 任意文件夹」入口分开：它是另一种粒度，
+ * 下面那行说明要交代它读哪三个位置。
+ */
+.start-server {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.start-server .start-hint {
+  margin-top: 10px;
+}
+
 /* 物品组与触发器是单栏工作区 */
 .workspace-single {
   grid-template-columns: minmax(0, 1fr);

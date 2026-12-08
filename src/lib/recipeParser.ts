@@ -3,6 +3,11 @@ import type { MessageKey } from '../i18n/zh_cn';
 import { RECIPE_TYPES, getRecipeType } from '../data/recipeTypes';
 import { createDraft, emptyGrid, normalizeAmounts } from './recipeDraft';
 import { MAX_AMOUNT, parseChoice } from './choice';
+import {
+  normalizeRemainders,
+  normalizeResultProcessors,
+  normalizeWorldConditions,
+} from './recipeKeys';
 import type {
   ItemPack,
   ItemStackValue,
@@ -142,13 +147,20 @@ export function parseRecipeYaml(text: string, fileName?: string): ParseResult {
       .filter(Boolean);
   }
 
-  if (
-    config.result_processors &&
-    typeof config.result_processors === 'object' &&
-    !Array.isArray(config.result_processors)
-  ) {
-    draft.resultProcessors = config.result_processors as Record<string, unknown>;
+  /*
+   * 这三个键与成品处理器都走归一化：插件读得到的字段进具名属性，
+   * 其余内容原样收进 extra。编辑器不认识某个键时不能丢掉它 ——
+   * 其它插件可以注册自定义的世界条件、剩余物动作与处理器组件。
+   */
+  draft.resultProcessors = normalizeResultProcessors(config.result_processors);
+
+  // auto_discover 是三态：键不存在 ≠ false（见 RecipeDraft.autoDiscover）
+  if (typeof config.auto_discover === 'boolean') {
+    draft.autoDiscover = config.auto_discover;
   }
+
+  draft.worldConditions = normalizeWorldConditions(config.world_conditions);
+  draft.remainders = normalizeRemainders(config.remainders);
 
   /*
    * 手写的 YAML 可能带上插件不会读取的数量，或者超过堆叠上限的数量
@@ -329,7 +341,16 @@ export function parseTriggersYaml(text: string): TriggersParseResult {
       conditions,
       actions: asStringList(body.actions),
       priority: typeof body.priority === 'number' ? body.priority : 0,
-      enabled: body.enabled !== false,
+      /*
+       * enable 是 1.16.x 的规范键，enabled 是插件为兼容旧配置留的别名。
+       * 插件只在两个键都是布尔时才会读，因此非布尔值一律按默认 true 处理。
+       */
+      enabled:
+        typeof body.enable === 'boolean'
+          ? body.enable
+          : typeof body.enabled === 'boolean'
+            ? body.enabled
+            : true,
       cooldown: typeof body.cooldown === 'number' ? body.cooldown : 0,
       perPlayer: body.per_player !== false,
     });

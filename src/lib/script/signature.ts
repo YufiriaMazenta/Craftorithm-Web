@@ -14,6 +14,7 @@
  */
 
 import { formatParam, lookupFunction, type ScriptValueKind } from "./functions";
+import { insideString } from "./tokenize";
 
 export interface SignatureParam {
   /** 显示文本，如 slot: number、[subtitle: string] */
@@ -157,26 +158,7 @@ function readCallee(
 }
 
 /** 光标是否落在字符串字面量内部。落在里面不弹签名，避免在文案中间打扰。 */
-function inString(source: string, caret: number): boolean {
-  let inside = false;
-  for (let i = 0; i < caret; i += 1) {
-    const ch = source[i];
-    if (ch === "\\") {
-      i += 1;
-      continue;
-    }
-    if (ch === "\n") {
-      inside = false;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "/" && !inside) {
-      while (i < caret && source[i] !== "\n") i += 1;
-      continue;
-    }
-    if (ch === '"') inside = !inside;
-  }
-  return inside;
-}
+const inString = insideString;
 
 export function signatureAt(
   source: string,

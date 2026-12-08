@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { CRAFT_TRIGGER_TYPES, TRIGGER_GROUPS, TRIGGER_TYPES, getTriggerType } from '../data/triggerTypes';
+import { RECIPE_FILTER_TRIGGER_TYPES, TRIGGER_GROUPS, TRIGGER_TYPES, getTriggerType } from '../data/triggerTypes';
 import { triggersToYaml } from '../lib/recipeSerializer';
 import { parseTriggersYaml } from '../lib/recipeParser';
 import { saveYamlFile } from '../lib/saveYaml';
@@ -207,7 +207,7 @@ function TriggerCard({
   t: Translate;
 }) {
   const meta = getTriggerType(trigger.type);
-  const supportsRecipes = CRAFT_TRIGGER_TYPES.has(trigger.type);
+  const supportsRecipes = RECIPE_FILTER_TRIGGER_TYPES.has(trigger.type);
 
   return (
     <li className={`trigger-card is-enter${trigger.enabled ? '' : ' is-disabled'}`}>

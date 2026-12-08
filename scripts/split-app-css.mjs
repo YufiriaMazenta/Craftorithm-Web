@@ -42,6 +42,7 @@ const NAMES = new Map([
   ['标签 / 物品组徽标', 'choice-badge'],
   ['物品组编辑器', 'pack-editor'],
   ['触发器编辑器', 'trigger-editor'],
+  ['配方扩展键', 'recipe-extensions'],
   ['选择器页签', 'picker-tabs'],
   ['动画', 'animation'],
   ['脚本编辑器', 'script-editor'],

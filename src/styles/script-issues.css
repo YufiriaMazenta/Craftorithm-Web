@@ -208,7 +208,6 @@
    */
   .chip {
     height: 32px;
-    border-radius: 16px;
   }
 
   /* 窄屏横向放不下版权与 5 个链接，改为上下两行 */

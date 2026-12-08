@@ -47,6 +47,13 @@ export function ExportNextSteps({
 
   const command = '/craftorithm reload';
 
+  /*
+   * 相对路径只是「放进哪」，用户真正要找的是服务端根目录 ——
+   * 那个放着 server.properties 与 plugins/ 的文件夹。所以把两层都写出来：
+   * 完整路径负责定位，相对路径负责说明它在插件里的位置。
+   */
+  const serverRoot = '<服务端根目录>';
+
   async function copyPath(text: string, okKey: MessageKey) {
     try {
       await navigator.clipboard.writeText(text);
@@ -90,6 +97,9 @@ export function ExportNextSteps({
               {t('next.copyPath')}
             </button>
           </span>
+          <span className="next-steps-path">
+            <code>{serverRoot}/{target}</code>
+          </span>
         </li>
         <li>
           <span className="next-steps-step">{t('next.step2')}</span>
@@ -103,6 +113,8 @@ export function ExportNextSteps({
               {t('next.copyCommand')}
             </button>
           </span>
+          {/* reload 会重读全部配方：原来能用的配方如果 YAML 写错了，会一起失效 */}
+          <span className="next-steps-note">{t('next.step2Note')}</span>
         </li>
         <li>
           <span className="next-steps-step">{t('next.step3')}</span>

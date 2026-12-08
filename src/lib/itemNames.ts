@@ -1,7 +1,7 @@
 /**
  * 官方语言文件里的物品名。
  *
- * 数据源是 mcmeta 的 26.2 资源分支，路径与游戏内一致：
+ * 数据源是 mcmeta 的 26.3 资源分支，路径与游戏内一致：
  *   assets/minecraft/lang/<locale>.json
  * 键形如 block.minecraft.stone / item.minecraft.diamond_sword，这里只取这两类，
  * 压成 短ID -> 名称 的映射后缓存到 localStorage（约 45 KB / 语言）。
@@ -13,7 +13,7 @@
  */
 import type { Locale } from '../i18n/locales';
 
-const GAME_VERSION = '26.2';
+const GAME_VERSION = '26.3';
 const LANG_BASE = `https://cdn.jsdelivr.net/gh/misode/mcmeta@${GAME_VERSION}-assets/assets/minecraft/lang`;
 const cacheKey = (locale: Locale) => `craftorithm:item-names:${GAME_VERSION}:${locale}`;
 

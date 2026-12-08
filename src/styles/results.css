@@ -301,6 +301,16 @@
   margin-top: 4px;
 }
 
+/* 完整路径那一行是上一行的展开，缩进对齐到路径文字，不与步骤说明混在一起 */
+.next-steps-path + .next-steps-path {
+  margin-top: 4px;
+}
+
+.next-steps-note {
+  display: block;
+  margin-top: 4px;
+}
+
 .next-steps-path code {
   padding: 2px 6px;
   border-radius: 4px;

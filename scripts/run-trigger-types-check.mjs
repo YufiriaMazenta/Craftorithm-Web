@@ -23,6 +23,9 @@ try {
     process.execPath,
     [
       tsc,
+      // TypeScript 7 起，命令行指定文件时不允许再加载 tsconfig.json；这些探针
+      // 本来就自带完整的编译选项，显式跳过配置文件。
+      '--ignoreConfig',
       '--outDir', outDir,
       '--module', 'esnext',
       '--target', 'es2022',

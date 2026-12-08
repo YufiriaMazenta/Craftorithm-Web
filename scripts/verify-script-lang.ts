@@ -15,7 +15,7 @@
  *
  * 断言覆盖 tokenize / validate / complete / signature / edit / history
  * 的关键行为，每条都对应一个具体语法规则，而不是只看「不报错」。
- * 语法基线：crypticlib common-script 1.20.2.3。
+ * 语法基线：crypticlib common-script 26.11.17。
  */
 
 import { tokenize, interpolatedNames } from '../src/lib/script/tokenize';
@@ -126,6 +126,50 @@ check(
 );
 
 check('tokenize: 浮点数', tokenize('1.5').tokens[0].text, '1.5');
+// 26.11.17：小数点后可以没有数字；整数可以带 L 后缀；浮点不能带
+check('tokenize: 尾点小数是完整数字', tokenize('10.').tokens.map((t) => t.type), ['number']);
+check('tokenize: 整数带 L 后缀', tokenize('123L').tokens.map((t) => t.type), ['number']);
+check('tokenize: 小写 l 同样是 long', tokenize('123l').tokens[0].text, '123l');
+check(
+  'tokenize: 浮点后的 L 是标识符',
+  tokenize('1.5L').tokens.map((t) => t.type),
+  ['number', 'identifier'],
+);
+check(
+  'tokenize: 10.foo() 是数字加标识符',
+  tokenize('10.foo()').tokens.map((t) => t.type),
+  ['number', 'identifier', 'paren', 'paren'],
+);
+// 插件词法器只在读到源码末尾仍无收尾引号时报错，串内换行合法
+check('tokenize: 串内换行合法', tokenize('tell("a\nb")').errors.length, 0);
+check(
+  'tokenize: 串内换行仍是一个 string token',
+  tokenize('tell("a\nb")').tokens.filter((t) => t.type === 'string').length,
+  1,
+);
+check('tokenize: 串内换行后行号跟着走', tokenize('"a\nb"').tokens[0].line, 1);
+// 串占了第 1、2 两行，串后的语句在第 3 行
+check(
+  'tokenize: 换行后的语句行号正确',
+  tokenize('"a\nb"\ntell("x")').tokens.find((t) => t.type === 'identifier')?.line,
+  3,
+);
+// ${ 后面必须是「标识符 + }」，两种错法都让插件加载失败
+check(
+  'tokenize: 空内插报错',
+  tokenize('"${}"').errors.map((e) => e.message),
+  ['script.err.interpEmpty'],
+);
+check(
+  'tokenize: 内插缺右花括号报错',
+  tokenize('"${x"').errors.map((e) => e.message),
+  ['script.err.interpNotClosed'],
+);
+check(
+  'tokenize: 内插名里带空格报错',
+  tokenize('"${x y}"').errors.map((e) => e.message),
+  ['script.err.interpNotClosed'],
+);
 check(
   'tokenize: 冒号不吞进整数',
   tokenize('math:abs').tokens.map((t) => t.type),
@@ -174,13 +218,50 @@ check(
 check('functions: 冒号限定名可查', !!lookupFunction('math:max'), true);
 check('functions: 点号限定名查不到', lookupFunction('math.max'), undefined);
 check('functions: 短名可查', !!lookupFunction('tell'), true);
-// delay 只有短名；obj 成员只能限定或方法链
+// delay 与 invoker_* 只有短名；obj 成员同时有短名与限定名
 check('functions: delay 只有短名', [!!lookupFunction('delay'), lookupFunction('craftorithm_builtin:delay')], [true, undefined]);
-check('functions: obj 成员无短名', lookupFunction('get'), undefined);
+/*
+ * 26.11.17 实机验证：ScriptFunctionRegistry.register(module, name, fn) 同时写入
+ * module.name 与短名 name，get / set / invoke / get_class 等都能按短名调用。
+ * 方法链 x.get("a") 编译出来的也只是带 receiver 首参的 `get` 调用。
+ */
+check('functions: obj 成员有短名', !!lookupFunction('get'), true);
 check('functions: obj 成员可限定调用', !!lookupFunction('obj:get'), true);
-// set / context 已从 BuiltinScriptModule 删除
-check('functions: set 已删除', lookupFunction('set'), undefined);
+check(
+  'functions: obj 八个成员短名都在',
+  ['get', 'set', 'invoke', 'get_class', 'is_subclass_of', 'is_superclass_of', 'is_instance_of', 'new_instance']
+    .every((name) => !!lookupFunction(name)),
+  true,
+);
+check(
+  'functions: obj 八个成员限定名都在',
+  ['get', 'set', 'invoke', 'get_class', 'is_subclass_of', 'is_superclass_of', 'is_instance_of', 'new_instance']
+    .every((name) => !!lookupFunction(`obj:${name}`)),
+  true,
+);
+// set / context 已从 BuiltinScriptModule 删除：obj:set 是另一个函数，短名仍然在
 check('functions: context 已删除', lookupFunction('context'), undefined);
+// 26.11.17 新增的三个 invoker_*：同样只有短名
+check(
+  'functions: invoker_* 只有短名',
+  ['invoker_name', 'invoker_uuid', 'invoker_type'].every((name) => !!lookupFunction(name)),
+  true,
+);
+check(
+  'functions: invoker_* 不可限定调用',
+  ['invoker_name', 'invoker_uuid', 'invoker_type'].some((name) => !!lookupFunction(`craftorithm_builtin:${name}`)),
+  false,
+);
+// 1.16.7.0 新增的三个插件函数
+check(
+  'functions: 1.16.7.0 新增函数都在',
+  [
+    'actions:discover_recipe_all',
+    'actions:undiscover_recipe_all',
+    'conditions:recipe_discovered',
+  ].every((name) => !!lookupFunction(name)),
+  true,
+);
 // knownModules 是「能写在 : 左边的名字」，不含 delay 所在的空模块
 check(
   'functions: 模块清单',
@@ -229,18 +310,25 @@ check(
 check('validate: 括号写法零提示', keys('tell("hi")', 'action'), []);
 /*
  * `tell "hi"`：tell 后面没有 `(`，按新规则被判为变量引用，而 tell 不在可用
- * 变量集合里 → 一条 info；后面的 "hi" 是合法字符串字面量表达式，不额外产出 issue。
+ * 变量集合里 → 一条 info。插件 parser 对这种写法抛 "Expected end of line"
+ * （实测），所以后面的字符串字面量再报一条 error。
  */
 check('validate: 无括号调用被判成变量引用', keys('tell "hi"', 'action'), [
   'info:script.err.unknownVariable',
+  'error:script.err.expectedEndOfLine',
 ]);
-// 5. set / context 已从 BuiltinScriptModule 删除
-check('validate: set 已不是函数', keys('set("a", 1)', 'action'), [
-  'error:script.err.unknownFunction',
-]);
+// 5. set / context 已从 BuiltinScriptModule 删除；obj:set 是另一个函数，
+// 短名调用少给一个 receiver，因此报实参个数与类型而不是未知函数
 check('validate: context 已不是函数', keys('context("a")', 'action'), [
   'error:script.err.unknownFunction',
 ]);
+check(
+  'validate: obj:set 短名少 receiver 报实参个数',
+  keys('set("a", 1)', 'action').includes('error:script.err.argCount'),
+  true,
+);
+check('validate: obj:get 短名两参合法', keys('get(x, "name")', 'action', ['x']), []);
+check('validate: obj:get_class 短名合法', keys('get_class(x)', 'action', ['x']), []);
 // 6. var 声明与赋值
 check('validate: var 声明后引用合法', keys('var n = 1\ntell(n)', 'action'), []);
 check('validate: var 后面缺名字报错', keys('var = 1', 'action'), [
@@ -265,6 +353,21 @@ check(
 // ---------- validate: obj 模块与方法链 ----------
 // 参数表含 receiver：显式写法 2 个实参刚好
 check('validate: obj:get 显式 receiver 合法', keys('obj:get(x, "name")', 'action', ['x']), []);
+check(
+  'validate: obj:is_instance_of 显式 receiver 合法',
+  keys('obj:is_instance_of(x, "java.lang.String")', 'action', ['x']),
+  [],
+);
+check(
+  'validate: obj:get_class 方法链无参合法',
+  keys('x.get_class()', 'action', ['x']),
+  [],
+);
+check(
+  'validate: obj:get_class 方法链缺括号报错',
+  keys('x.get_class', 'action', ['x']).includes('error:script.err.expectedMethodCall'),
+  true,
+);
 // 方法链：implicitArgs = 1 抵掉首参
 check('validate: 方法链合法', keys('x.get("name")', 'action', ['x']), []);
 check(
@@ -549,6 +652,124 @@ check(
  * 的注释与 TriggerManager.parseTrigger 的两条分支。
  */
 
+// ---------- validate: 语句形状（逐条对应插件 parser 的抛错点） ----------
+/*
+ * 这些写法在插件里都是加载期异常（已用 26.11.17 的 ScriptLexer + ScriptParser
+ * 逐条实测），因此必须是 error 而不是提示。
+ */
+check(
+  'shape: 同行两条语句',
+  keys('tell("a") tell("b")', 'action').includes('error:script.err.expectedEndOfLine'),
+  true,
+);
+check(
+  'shape: 两个操作数之间缺运算符',
+  keys('a b', 'action', ['a', 'b']).includes('error:script.err.expectedEndOfLine'),
+  true,
+);
+check(
+  'shape: 同行两个 return',
+  keys('return 1 return 2', 'action').includes('error:script.err.expectedEndOfLine'),
+  true,
+);
+check(
+  'shape: 操作数后跟一元 !',
+  keys('a !b', 'action', ['a', 'b']).includes('error:script.err.expectedEndOfLine'),
+  true,
+);
+check(
+  'shape: 两个字符串字面量相邻',
+  keys('"a" "b"', 'action').includes('error:script.err.expectedEndOfLine'),
+  true,
+);
+check(
+  'shape: 连写比较',
+  keys('a == b == c', 'action', ['a', 'b', 'c']).includes('error:script.err.chainedComparison'),
+  true,
+);
+check(
+  'shape: 混合连写比较',
+  keys('a == b != c', 'action', ['a', 'b', 'c']).includes('error:script.err.chainedComparison'),
+  true,
+);
+check(
+  'shape: 比较与逻辑混用合法',
+  keys('a == b && c == d', 'action', ['a', 'b', 'c', 'd']),
+  [],
+);
+check(
+  'shape: 括号里的比较不与外层连写',
+  keys('(a == b) == c', 'action', ['a', 'b', 'c']),
+  [],
+);
+check(
+  'shape: 括号内换行',
+  keys('f(\n a\n)', 'action').includes('error:script.err.newlineInParens'),
+  true,
+);
+check(
+  'shape: 括号内逗号位置',
+  keys('f(a,)', 'action').includes('error:script.err.expectedOperand'),
+  true,
+);
+check(
+  'shape: 顶层逗号',
+  keys('a, b', 'action', ['a', 'b']).includes('error:script.err.commaOutsideCall'),
+  true,
+);
+check(
+  'shape: 实参里两个操作数',
+  keys('f(a b)', 'action', ['a', 'b']).includes('error:script.err.missingOperator'),
+  true,
+);
+check(
+  'shape: 赋值号不在变量名后',
+  keys('a = b = c', 'action', ['a', 'b', 'c']).includes('error:script.err.unexpectedAssign'),
+  true,
+);
+check(
+  'shape: 表达式停在运算符上',
+  keys('a +', 'action', ['a']).includes('error:script.err.expectedOperand'),
+  true,
+);
+check(
+  'shape: 点号后缺方法名',
+  keys('x.', 'action', ['x']).includes('error:script.err.expectedMethodName'),
+  true,
+);
+check(
+  'shape: 点号后是数字',
+  keys('x.1', 'action', ['x']).includes('error:script.err.expectedMethodName'),
+  true,
+);
+check(
+  'shape: 数字后接冒号',
+  keys('1:max(1,2)', 'action').includes('error:script.err.expectedEndOfLine'),
+  true,
+);
+// 一元与二元减号都要求后面是操作数
+check('shape: 负数前缀合法', keys('x = -a', 'action', ['a', 'x']), []);
+check('shape: 连续减号合法', keys('a - -b', 'action', ['a', 'b']), []);
+// else 之后只能是 endif
+check(
+  'shape: else 后接 elseif',
+  keys('if a\nelse\nelseif b\nendif', 'action', ['a', 'b']).includes(
+    'error:script.err.branchAfterElse',
+  ),
+  true,
+);
+check('shape: else / endif 独占一行合法', keys('if a\nelse\nendif', 'action', ['a']), []);
+// var 右边缺操作数：主循环只查 var 的形状，这里补上
+check(
+  'shape: var 右边缺值',
+  keys('var x =', 'action').includes('error:script.err.expectedOperand'),
+  true,
+);
+// 合法的多行语句必须零提示，避免形状检查误伤
+check('shape: 多行脚本零提示', keys('var n = 1\nif n >= 1\n  tell("ok")\nendif', 'action'), []);
+check('shape: 方法链合法零提示', keys('x.get("a").invoke("b")', 'action', ['x']), []);
+check('shape: 链式调用后还能比较', keys('x.get_class() == "A"', 'action', ['x']), []);
+
 // ---------- complete ----------
 const cGive = completeAt('give_l', 6, { context: 'action' });
 check('complete: 前缀匹配 give_level', cGive.items[0].label, 'give_level');
@@ -561,13 +782,27 @@ check('complete: 模块限定后只列该模块函数', cMath.items.every((i) =>
 check('complete: 模块成员数量', cMath.items.length, 12);
 check('complete: 模块成员插入短名', cMath.items.some((i) => i.insert.startsWith('math:')), false);
 
-// `.` 之后只列 obj 的三个方法，且签名与插入都不含 receiver 首参
+// `.` 之后只列 obj 的方法，且签名与插入都不含 receiver 首参
 const cChain = completeAt('x.', 2, { context: 'action', knownVariables: ['x'] });
-check('complete: 方法链只列 obj 三个方法', cChain.items.map((i) => i.label).sort(), [
-  'get',
-  'invoke',
-  'set',
-]);
+check(
+  'complete: 方法链列出 obj 全部八个方法',
+  cChain.items.map((i) => i.label).sort(),
+  [
+    'get',
+    'get_class',
+    'invoke',
+    'is_instance_of',
+    'is_subclass_of',
+    'is_superclass_of',
+    'new_instance',
+    'set',
+  ],
+);
+check(
+  'complete: 方法链里的 get_class 不含 receiver',
+  cChain.items.find((i) => i.label === 'get_class')?.detail,
+  'get_class()',
+);
 check(
   'complete: 方法链签名不含 receiver',
   cChain.items.find((i) => i.label === 'get')?.detail,
@@ -667,11 +902,11 @@ check(
   ),
   false,
 );
-// obj 成员不能裸短名调用，短名候选里不该出现它们
+// obj 成员有短名（26.11.17 实机验证），短名候选里要出现
 check(
-  'complete: obj 成员不作为短名候选',
+  'complete: obj 成员作为短名候选',
   completeAt('invo', 4, { context: 'action' }).items.some((i) => i.label === 'invoke'),
-  false,
+  true,
 );
 
 check(

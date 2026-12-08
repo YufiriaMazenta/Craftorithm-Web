@@ -92,6 +92,15 @@ const CASES = [
 
   // 语义色
   ['--missing', '--missing-wash', 4.5, '.issue-warning / .notice 12px'],
+  /*
+   * 配方扩展键编辑器（world_conditions / remainders / result_processors）
+   * 新增的组合：卡片落在应用底上，徽标与等宽名称各自换了一种底。
+   */
+  ['--text-muted', '--surface-app', 4.5, '.rp-badge 11px / .rm-rule-head 标签 12px'],
+  ['--text', '--surface-app', 4.5, '.rp-name 13px / .wc-custom-list 12px'],
+  ['--text', '--surface-panel', 4.5, '.rp-action 内字段值 13px'],
+  ['--border', '--surface-app', 1.2, '扩展键卡片描边 vs 应用底（需可辨）'],
+  ['--border', '--surface-panel', 1.2, '动作卡描边 vs 面板（需可辨）'],
   ['--missing', '--surface-app', 4.5, '.catalog-status 12px'],
   ['--error', '--error-wash', 4.5, '.issue-error 12px'],
   ['--error', '--surface-panel', 4.5, '.status-bad 13px'],

@@ -8,7 +8,7 @@
  * │ 3. 补全、语法检测、悬浮说明会自动带上，不需要改别的文件。      │
  * └────────────────────────────────────────────────────────────┘
  *
- * 数据来源（保持同步，当前对齐 crypticlib common-script 1.21.13.1）：
+ * 数据来源（保持同步，当前对齐 Craftorithm 1.16.7.0 / crypticlib common-script 26.11.17）：
  * - core/.../script/ActionModule.java        moduleName = "actions"
  * - core/.../script/ConditionModule.java     moduleName = "conditions"
  * - hook/vault/.../VaultModule.java          moduleName = "vault"
@@ -16,7 +16,7 @@
  * - hook/playerpoints/.../PlayerPointsModule.java  moduleName = "playerpoints"
  * - crypticlib common-script MathScriptModule      moduleName = "math"
  * - crypticlib common-script ObjectScriptModule    moduleName = "obj"
- * - crypticlib common-script BuiltinScriptModule   只剩 delay，且无命名空间
+ * - crypticlib common-script BuiltinScriptModule   delay 与 invoker_name / invoker_uuid / invoker_type，均无命名空间
  *
  * math 的 12 个函数与各自的参数个数守卫在 1.19.0.0 → 1.20.2.3 之间没变过
  * （只有 sqrt 的实现从 BigDecimal.sqrt 换成 Math.sqrt），其余模块来自本仓库源码。
@@ -24,19 +24,28 @@
  * 1.20.2.3 删掉了 BuiltinScriptModule 的 set / context 两个函数：写变量改用
  * `var x = ...`，读变量直接写名字。
  *
- * delay 为什么归到 module: "" 且标 shortNameOnly：
+ * delay / invoker_* 为什么归到 module: "" 且标 shortNameOnly：
  *   BuiltinScriptModule.register() 调的是 registry.register("delay", ...)，
  *   即 ScriptFunctionRegistry 上**没有模块名**的那个重载，函数表里的键就是
  *   "delay"。它的 moduleName()（craftorithm_builtin）在函数表里根本没被用上，
  *   所以 craftorithm_builtin:delay(20) 运行期会抛 Unknown function。
- *   delay 是唯一一个只有短名的函数。
+ *   26.11.17 在同一个模块里补了 invoker_name / invoker_uuid / invoker_type，
+ *   同样只有短名。
  *
- * Craftorithm 1.13.3.0 → 1.13.5.2 把 crypticlibVer 从 1.21.11.0 提到 1.21.13.1，
- * 但那三个版本（1.21.12.0 / 1.21.13.0 / 1.21.13.1）在 common-script 下零文件改动
- * （改的是 bukkit 配置类、isPaper/isFolia 缓存、toSafeTick），插件自身的
- * registry.register 调用也一处未动，所以这份函数表与语法规则都不需要跟着改。
+ * Craftorithm 1.13.5.2 → 1.16.7.0：crypticlibVer 从 1.21.13.1 提到 26.11.17。
+ * 两个版本的 lexer / parser / compiler / registry / math / obj 源码逐字节相同，
+ * 变的是 BuiltinScriptModule（新增三个 invoker_*）、ScriptValue.asInt()（超出
+ * 32 位不再静默截断）与 ReflectPropertyResolver 的重载解析；插件自身新增
+ * actions:discover_recipe_all / actions:undiscover_recipe_all /
+ * conditions:recipe_discovered。
  *
- * 调用形式（与 crypticlib 1.21.13.1 ScriptParser 一致）：
+ * obj 成员的短名：26.11.17 的 ScriptFunctionRegistry.register(module, name, fn)
+ * 同时写入 module.name 与短名 name，实机验证 get / set / invoke / get_class /
+ * is_subclass_of / is_superclass_of / is_instance_of / new_instance 都能按短名
+ * 调用；方法链 x.get("a") 编译出来的也只是带 receiver 首参的 `get` 调用。
+ * 所以 obj 成员进短名表，receiverFirst 只用来在方法链里抵掉首参。
+ *
+ * 调用形式（与 crypticlib 26.11.17 ScriptParser 一致）：
  * - 短名调用：level >= 10、tell("hi")、delay(20)
  * - 模块限定：math:max(1, 2)、actions:tell("hi")；模块调用**必须**带括号
  * - 方法链：x.get("name")，receiver 作为隐式首参传给 obj:get
@@ -87,12 +96,9 @@ export interface ScriptModuleDef {
   shortNameOnly?: boolean;
   /**
    * 这个模块的函数以 receiver 为首参，是为方法链 `x.method(...)` 设计的。
-   * 它们只能写成 `obj:method(x, ...)` 或 `x.method(...)`，**不参与短名解析** ——
-   * 于是 `set("a", 1)` 仍判未知函数，而不是「obj:set 少给了一个实参」。
-   *
-   * 这一条按同步方案钉住的期望行为实现，没有对 1.20.2.3 的
-   * ScriptFunctionRegistry 做实机验证：如果那边的模块注册重载同时写入了短名键，
-   * 裸 `get(x, "name")` 在插件里其实是可用的，此处会偏保守地报未知函数。
+   * 方法链写法由 validate / signature 传 implicitArgs = 1 抵掉首参；
+   * 裸短名与 `obj:method(x, ...)` 两种写法同样成立（26.11.17 实机验证过短名
+   * 存在），因此这些函数也进短名表，只是参数表里带着 receiver。
    */
   receiverFirst?: boolean;
   functions: ScriptFunctionDef[];
@@ -186,6 +192,20 @@ export const SCRIPT_MODULES: ScriptModuleDef[] = [
       },
       {
         name: "undiscover_recipe",
+        params: [{ name: "recipe_key", kind: "string" }],
+        returns: "boolean",
+        role: "effect",
+        doc: true,
+      },
+      {
+        name: "discover_recipe_all",
+        params: [{ name: "recipe_key", kind: "string" }],
+        returns: "boolean",
+        role: "effect",
+        doc: true,
+      },
+      {
+        name: "undiscover_recipe_all",
         params: [{ name: "recipe_key", kind: "string" }],
         returns: "boolean",
         role: "effect",
@@ -291,6 +311,13 @@ export const SCRIPT_MODULES: ScriptModuleDef[] = [
         name: "match_item_id",
         params: [{ name: "item", kind: "any" }],
         returns: "string",
+        role: "query",
+        doc: true,
+      },
+      {
+        name: "recipe_discovered",
+        params: [{ name: "recipe_key", kind: "string" }],
+        returns: "boolean",
         role: "query",
         doc: true,
       },
@@ -534,10 +561,62 @@ export const SCRIPT_MODULES: ScriptModuleDef[] = [
         role: "effect",
         doc: true,
       },
+      {
+        name: "get_class",
+        params: [{ name: "receiver", kind: "any" }],
+        returns: "string",
+        role: "query",
+        doc: true,
+      },
+      {
+        name: "is_subclass_of",
+        params: [
+          { name: "receiver", kind: "any" },
+          { name: "other", kind: "any" },
+        ],
+        returns: "boolean",
+        role: "query",
+        doc: true,
+      },
+      {
+        name: "is_superclass_of",
+        params: [
+          { name: "receiver", kind: "any" },
+          { name: "other", kind: "any" },
+        ],
+        returns: "boolean",
+        role: "query",
+        doc: true,
+      },
+      {
+        name: "is_instance_of",
+        params: [
+          { name: "receiver", kind: "any" },
+          { name: "class_name", kind: "string" },
+        ],
+        returns: "boolean",
+        role: "query",
+        doc: true,
+      },
+      {
+        /*
+         * 首参是类名而不是 receiver：new_instance 走的是自己的参数处理，
+         * 不经过 receiver() 守卫。方法链写法仍会由 parser 补一个 receiver 进来，
+         * 这里的参数表按「裸调用 / obj: 限定」两种写法对齐。
+         */
+        name: "new_instance",
+        params: [
+          { name: "class_name", kind: "string" },
+          { name: "args", kind: "any", optional: true, rest: true },
+        ],
+        returns: "any",
+        role: "effect",
+        doc: true,
+      },
     ],
   },
   {
-    // delay 在插件函数表里只有短名，见文件头说明
+    // delay 与 invoker_* 在插件函数表里只有短名，见文件头说明
     module: "",
     shortNameOnly: true,
     functions: [
@@ -546,6 +625,27 @@ export const SCRIPT_MODULES: ScriptModuleDef[] = [
         params: [{ name: "ticks", kind: "number" }],
         returns: "any",
         role: "effect",
+        doc: true,
+      },
+      {
+        name: "invoker_name",
+        params: [],
+        returns: "string",
+        role: "query",
+        doc: true,
+      },
+      {
+        name: "invoker_uuid",
+        params: [],
+        returns: "string",
+        role: "query",
+        doc: true,
+      },
+      {
+        name: "invoker_type",
+        params: [],
+        returns: "string",
+        role: "query",
         doc: true,
       },
     ],
@@ -595,9 +695,8 @@ function countArgs(params: ScriptParamDef[]): { min: number; max: number } {
  * 短名 → 定义。短名在多个模块里重复时（如 vault / vault_unlocked 的 money），
  * 保留第一个出现的作为短名解析结果，其余只能通过 module:name 调用。
  *
- * 两个例外：
- * - receiverFirst 模块（obj）不进短名表，只能 obj:get(...) 或 x.get(...)
- * - shortNameOnly 模块（delay）只进短名表，不建 module:name 键
+ * 一个例外：shortNameOnly 模块（delay / invoker_*）只进短名表，不建 module:name 键。
+ * receiverFirst 模块（obj）照常进短名表 —— 插件注册中心确实写了短名键。
  */
 const SHORT_NAME_INDEX = new Map<string, ResolvedFunction>();
 const QUALIFIED_INDEX = new Map<string, ResolvedFunction>();
@@ -624,7 +723,6 @@ for (const moduleDef of SCRIPT_MODULES) {
     if (!moduleDef.shortNameOnly) {
       QUALIFIED_INDEX.set(qualifiedName, resolved);
     }
-    if (moduleDef.receiverFirst) continue;
     const existing = SHORT_NAME_INDEX.get(fn.name);
     if (existing) {
       AMBIGUOUS_SHORT_NAMES.add(fn.name);

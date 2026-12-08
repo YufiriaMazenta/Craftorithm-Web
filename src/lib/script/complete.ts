@@ -26,7 +26,7 @@ import {
   type ResolvedFunction,
   type ScriptValueKind,
 } from "./functions";
-import { tokenize } from "./tokenize";
+import { insideString, tokenize } from "./tokenize";
 
 export type CompletionKind = "function" | "keyword" | "module" | "variable";
 
@@ -89,26 +89,7 @@ function readPrefix(
 }
 
 /** 光标是否落在字符串字面量内部（不含内插表达式）。 */
-function inString(source: string, caret: number): boolean {
-  let inside = false;
-  for (let i = 0; i < caret; i += 1) {
-    const ch = source[i];
-    if (ch === "\\") {
-      i += 1;
-      continue;
-    }
-    if (ch === "\n") {
-      inside = false;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "/" && !inside) {
-      while (i < caret && source[i] !== "\n") i += 1;
-      continue;
-    }
-    if (ch === '"') inside = !inside;
-  }
-  return inside;
-}
+const inString = insideString;
 
 /** 光标是否在未闭合的 ${ 里，此时应补变量名。 */
 function interpolationStart(source: string, caret: number): number | null {
@@ -116,8 +97,6 @@ function interpolationStart(source: string, caret: number): number | null {
   if (open === -1) return null;
   const close = source.indexOf("}", open);
   if (close !== -1 && close < caret) return null;
-  const newline = source.indexOf("\n", open);
-  if (newline !== -1 && newline < caret) return null;
   return open + 2;
 }
 
@@ -290,12 +269,10 @@ export function completeAt(
 
   /*
    * 短名函数；短名有歧义时改插模块限定名，避免歧义警告。
-   * obj 的成员不列在这里：它们以 receiver 为首参，裸短名调用不成立
-   * （lookupFunction 也查不到），只能走 `.` 或 `obj:` 两条路径。
+   * obj 成员也在这里：插件注册中心同时写了短名键，裸调用时首参就是 receiver。
    */
   const seenShortNames = new Set<string>();
   for (const fn of allFunctions()) {
-    if (fn.receiverFirst) continue;
     const ambiguous = isAmbiguousShortName(fn.name);
     const name = ambiguous ? fn.qualifiedName : fn.name;
     if (seenShortNames.has(name)) continue;

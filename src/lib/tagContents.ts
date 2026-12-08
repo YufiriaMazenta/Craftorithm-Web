@@ -1,8 +1,8 @@
 /**
  * 物品 tag 的内容清单，用于选择器里悬浮预览「这个 tag 里都有什么」。
  *
- * itemCatalog.ts 拉的是 tag 的名字列表（26.2-registries，4.7 KB），
- * 内容在另一个分支：26.2-summary 的 data.min.json（47.5 KB，224 个 tag）。
+ * itemCatalog.ts 拉的是 tag 的名字列表（26.3-registries，4.9 KB），
+ * 内容在另一个分支：26.3-summary 的 data.min.json（52.2 KB，236 个 tag）。
  * 结构为 { "planks": { "values": [...] } }，values 里可能是物品 ID
  * （minecraft:oak_planks）也可能是嵌套 tag 引用（#minecraft:logs_that_burn），
  * 因此要递归展开。
@@ -10,7 +10,7 @@
  * 懒加载：只在第一次真要显示悬浮窗时才请求。挂在 ensureCatalogLoaded 上会让
  * 每个打开选择器的人都付这 47 KB，而绝大多数人不会去 hover tag。
  */
-const GAME_VERSION = "26.2";
+const GAME_VERSION = "26.3";
 const CONTENTS_URL = `https://cdn.jsdelivr.net/gh/misode/mcmeta@${GAME_VERSION}-summary/data/tag/item/data.min.json`;
 const CACHE_KEY = `craftorithm:item-tag-contents:${GAME_VERSION}`;
 

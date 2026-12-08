@@ -44,6 +44,11 @@ interface ItemPickerProps {
   /** 当前工作区里已定义的物品组 */
   itemPacks: ItemPack[];
   /**
+   * 正在编辑的那个物品组的名字：它不能引用自己，插件会判定成环并整组加载失败，
+   * 因此从候选里剔掉。
+   */
+  excludePack?: string;
+  /**
    * 正在退场。这段时间浮层还挂着（退场动画需要它在 DOM 里），
    * 但已经不该再响应输入 —— 关闭动作已经发生过了。
    */
@@ -59,6 +64,7 @@ export function ItemPicker({
   allowAmount,
   allowGroups,
   itemPacks,
+  excludePack,
   leaving = false,
   onCommit,
   onClose,
@@ -195,8 +201,13 @@ export function ItemPicker({
   const packResults = useMemo(() => {
     if (tab !== 'item_pack') return [];
     const needle = activeQuery.trim().toLowerCase();
-    return needle ? itemPacks.filter((pack) => pack.name.toLowerCase().includes(needle)) : itemPacks;
-  }, [tab, activeQuery, itemPacks]);
+    const candidates = excludePack
+      ? itemPacks.filter((pack) => pack.name !== excludePack)
+      : itemPacks;
+    return needle
+      ? candidates.filter((pack) => pack.name.toLowerCase().includes(needle))
+      : candidates;
+  }, [tab, activeQuery, itemPacks, excludePack]);
 
   /* 换关键词、页签或分类都意味着换了一批结果，重新从第一批开始 */
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);

@@ -1,7 +1,7 @@
 /**
- * 26.2 物品清单与远程贴图地址。
+ * 26.3 物品清单与远程贴图地址。
  *
- * 数据源为 npm 包 minecraft-textures@26.2.1（destruc7i0n）经 jsDelivr 分发，
+ * 数据源为 npm 包 minecraft-textures@26.3.0（destruc7i0n）经 jsDelivr 分发，
  * 它按版本提供 manifest，条目形如 { id, readable, texture }，其中 texture 是
  * assets 目录下的哈希文件名。方块类物品在这里是等距渲染图标，因此不像原版
  * textures/item 那样缺失 stone / crafting_table 之类的图。
@@ -9,14 +9,14 @@
  * 选择这个源而不是直连 GitHub raw，是因为 raw.githubusercontent.com 在部分网络
  * 下不可达；jsDelivr 有 CDN 且带缓存。
  */
-const PACKAGE_VERSION = '26.2.1';
-const GAME_VERSION = '26.2';
+const PACKAGE_VERSION = '26.3.0';
+const GAME_VERSION = '26.3';
 const CDN_BASE = `https://cdn.jsdelivr.net/npm/minecraft-textures@${PACKAGE_VERSION}/dist/textures`;
 const MANIFEST_URL = `${CDN_BASE}/manifest/${GAME_VERSION}.id.json`;
 const ASSET_BASE = `${CDN_BASE}/assets`;
 
-/** 物品 tag 清单来自 mcmeta 的 26.2 版本 tag，用于 `tag:` 材料。 */
-const TAG_URL = 'https://cdn.jsdelivr.net/gh/misode/mcmeta@26.2-registries/tag/item/data.json';
+/** 物品 tag 清单来自 mcmeta 的 26.3 版本 tag，用于 `tag:` 材料。 */
+const TAG_URL = 'https://cdn.jsdelivr.net/gh/misode/mcmeta@26.3-registries/tag/item/data.json';
 
 const CACHE_KEY = `craftorithm:item-catalog:${GAME_VERSION}:${PACKAGE_VERSION}`;
 const TAG_CACHE_KEY = `craftorithm:item-tags:${GAME_VERSION}`;

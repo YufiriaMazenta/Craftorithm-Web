@@ -17,13 +17,16 @@ export function itemStack(id: string, amount = 1): ItemStackValue {
   return { kind: 'item', id, amount };
 }
 
-/** 默认耗时与插件创建器保持一致：营火 600 tick，其余 100/200。 */
+/**
+ * 默认耗时与插件保持一致：熔炉 200 tick，高炉 / 烟熏炉 / 营火 100 tick。
+ * 两处口径一致：SmeltingRecipeParser 的 DEFAULT_* 常量，以及创建器菜单的
+ * VanillaSmelting*CreatorConfig.DEFAULT_TIME（营火同为 100）。
+ */
 function defaultCookingTime(type: RecipeTypeId): number {
   switch (type) {
-    case 'vanilla_smelting_campfire':
-      return 600;
     case 'vanilla_smelting_blast':
     case 'vanilla_smelting_smoker':
+    case 'vanilla_smelting_campfire':
       return 100;
     default:
       return 200;
@@ -54,6 +57,9 @@ export function createDraft(type: RecipeTypeId): RecipeDraft {
     fakeResultPreview: null,
     copyComponentsRules: [],
     resultProcessors: null,
+    autoDiscover: null,
+    worldConditions: null,
+    remainders: null,
   };
 }
 
@@ -118,6 +124,13 @@ export function changeDraftType(draft: RecipeDraft, nextType: RecipeTypeId): Rec
   next.group = draft.group;
   next.recipeId = draft.recipeId;
   next.resultProcessors = draft.resultProcessors;
+  next.autoDiscover = draft.autoDiscover;
+  next.worldConditions = draft.worldConditions;
+  /*
+   * remainders 只对工作台配方生效：换到别的类型时保留数据不丢，
+   * 由 validateDraft 按目标类型报「这个类型不支持」，用户能看到而不是被悄悄删掉。
+   */
+  next.remainders = draft.remainders;
   if (draft.fileName !== getRecipeType(draft.type).filePrefix) {
     next.fileName = draft.fileName;
   }

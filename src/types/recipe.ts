@@ -47,6 +47,49 @@ export type ShapedGrid = [
 export type CraftingBookCategory = 'building' | 'redstone' | 'equipment' | 'misc';
 export type CookingBookCategory = 'food' | 'blocks' | 'misc';
 
+/** 世界条件：条件名 → 插件支持的写法。值都是可序列化的普通结构。 */
+export type WorldConditions = Record<string, WorldConditionValue>;
+export type WorldConditionValue =
+  | string
+  | number
+  | { min?: number | null; max?: number | null }
+  | Array<string | number | { min?: number | null; max?: number | null }>;
+
+/**
+ * 一条合成剩余材料规则（remainders 的一个列表项）。
+ *
+ * 插件只读 ingredient / action / damage / item 四个键，其它键原样保留在 extra 里：
+ * 其它插件可以注册自定义动作并读取自己的字段，编辑器不能丢。
+ */
+export interface RemainderRule {
+  ingredient: string;
+  action: string;
+  /** damage 动作：扣掉的耐久，必须是正整数 */
+  damage?: number;
+  /** replace 动作：固定返还的物品 */
+  item?: string;
+  /** 插件不读、但要原样写回的其它键 */
+  extra?: Record<string, unknown>;
+}
+
+/**
+ * 成品处理器的一个动作：type 是行为名，data 是它的参数（可缺省）。
+ *
+ * data 的形状随组件而定，编辑器只对内置组件的已知字段做结构化编辑，
+ * 其余内容原样保留。
+ */
+export interface ResultProcessorAction {
+  type: string;
+  data?: ResultProcessorData | null;
+  /** 动作上除 type / data 以外的其它键，插件不读，原样写回 */
+  extra?: Record<string, unknown>;
+}
+
+export type ResultProcessorData = Record<string, unknown>;
+
+/** 成品处理器：组件名 → 一个动作或动作列表。键的顺序即执行顺序。 */
+export type ResultProcessors = Record<string, ResultProcessorAction | ResultProcessorAction[]>;
+
 /** 编辑器内的单个配方草稿，与 Craftorithm 的 YAML 字段一一对应。 */
 export interface RecipeDraft {
   /**
@@ -91,11 +134,35 @@ export interface RecipeDraft {
   fakeResultPreview: SlotValue;
   copyComponentsRules: string[];
   /**
-   * 成品处理器（result_processors）。1.13.0.0 新增的嵌套配置，
-   * 编辑器不提供可视化编辑，原样透传：导入时保留，导出时写回 YAML。
+   * 成品处理器（result_processors）。1.13.0.0 新增。
+   *
+   * 顶层是「组件名 → 处理动作」，动作可以是单个 { type, data } 或它们的列表；
+   * 处理器按 YAML 里的顺序依次执行。null 表示不写入此字段。
+   * 结构与可用组件见 lib/resultProcessors.ts。
+   */
+  resultProcessors: ResultProcessors | null;
+  /**
+   * 自动解锁配方书（auto_discover）。1.16.5.0 新增，三态：
+   * null 表示不写这个键，由插件 config.yml 的 recipe.default_auto_discover
+   * 决定（默认 false）；true / false 表示在配方里显式写。
+   * 缺失与 false 不等价，导出时不能把 null 写成 false。
+   */
+  autoDiscover: boolean | null;
+  /**
+   * 世界条件（world_conditions）。1.16.6.0 新增，取代 enable_worlds。
+   * 键是条件名（name / time / difficulty / weather / environment /
+   * moon_phase），值保留插件支持的写法：字符串、字符串列表、数字、
+   * { min, max } 或上述的列表。多个条件之间是「与」关系。
    * null 表示不写入此字段。
    */
-  resultProcessors: Record<string, unknown> | null;
+  worldConditions: WorldConditions | null;
+  /**
+   * 合成剩余材料（remainders）。1.16.0.0 新增，只有工作台配方（有序 /
+   * 无序）支持，其余类型写了会被插件忽略并打警告。
+   * 每条是 { ingredient, action, ... }，action 为 damage / replace / keep。
+   * 同一物品只应用第一条匹配规则。null 表示不写入此字段。
+   */
+  remainders: RemainderRule[] | null;
 }
 
 export type SlotFieldKey =
@@ -144,7 +211,7 @@ export type TriggerConditionMode = 'and' | 'script';
 
 /**
  * 一个触发器，对应 triggers/*.yml 里的一个顶层键。
- * 字段与插件 TriggerManager.parseTrigger 读取的键一一对应。
+ * 字段与插件 TriggerLoader.parseTrigger 读取的键一一对应。
  */
 export interface TriggerDraft {
   id: string;
@@ -155,6 +222,10 @@ export interface TriggerDraft {
   conditions: string[];
   actions: string[];
   priority: number;
+  /**
+   * 是否启用。YAML 里写 enable（1.16.x 起），enabled 是插件为兼容旧配置
+   * 保留的别名：导入时两个键都认，导出时只写 enable。
+   */
   enabled: boolean;
   /** 秒 */
   cooldown: number;

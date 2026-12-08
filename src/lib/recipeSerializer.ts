@@ -1,6 +1,7 @@
 import { dump } from 'js-yaml';
 import { getRecipeType } from '../data/recipeTypes';
 import { choiceToString, slotToString } from './choice';
+import { remainderRuleToYaml, resultProcessorsToYaml } from './recipeKeys';
 import type { ItemPack, ItemStackValue, RecipeDraft, ShapedGrid, TriggerDraft } from '../types/recipe';
 
 const INGREDIENT_KEYS = 'ABCDEFGHI';
@@ -155,20 +156,27 @@ export function draftToConfigObject(draft: RecipeDraft): Record<string, unknown>
   }
 
   if (draft.resultProcessors && Object.keys(draft.resultProcessors).length > 0) {
-    config.result_processors = draft.resultProcessors;
+    config.result_processors = resultProcessorsToYaml(draft.resultProcessors);
+  }
+
+  // null 表示「不写这个键」，与 false 不等价：缺失时由插件的 config.yml 决定
+  if (draft.autoDiscover !== null) {
+    config.auto_discover = draft.autoDiscover;
+  }
+
+  if (draft.worldConditions && Object.keys(draft.worldConditions).length > 0) {
+    config.world_conditions = draft.worldConditions;
+  }
+
+  if (draft.remainders && draft.remainders.length > 0) {
+    config.remainders = draft.remainders.map(remainderRuleToYaml);
   }
 
   return config;
 }
 
 export function draftToYaml(draft: RecipeDraft): string {
-  return dump(draftToConfigObject(draft), {
-    indent: 2,
-    lineWidth: 120,
-    quotingType: "'",
-    forceQuotes: false,
-    noRefs: true,
-  });
+  return dump(draftToConfigObject(draft), YAML_OPTIONS);
 }
 
 /** 导出用的文件名，统一 .yml 后缀。 */
@@ -177,11 +185,13 @@ export function draftFileName(draft: RecipeDraft): string {
   return base.endsWith('.yml') ? base : `${base}.yml`;
 }
 
+/*
+ * js-yaml 5 移除了 quotingType 与 forceQuotes，默认行为与原先显式写的
+ * 「单引号 + 不强制加引号」逐字节相同（已实测对比），所以这里只留三个选项。
+ */
 const YAML_OPTIONS = {
   indent: 2,
   lineWidth: 120,
-  quotingType: "'" as const,
-  forceQuotes: false,
   noRefs: true,
 };
 
@@ -236,7 +246,8 @@ export function triggersToYaml(triggers: TriggerDraft[]): string {
     }
 
     body.priority = trigger.priority;
-    body.enabled = trigger.enabled;
+    // 1.16.x 的规范键是 enable；插件仍认旧别名 enabled，但新导出只写新的
+    body.enable = trigger.enabled;
     if (trigger.cooldown > 0) {
       body.cooldown = trigger.cooldown;
       body.per_player = trigger.perPlayer;

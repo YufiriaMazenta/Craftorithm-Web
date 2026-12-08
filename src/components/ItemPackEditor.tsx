@@ -28,7 +28,9 @@ interface ItemPackEditorProps {
 
 /**
  * 物品组编辑器，对应插件的 item_packs.yml。
- * 组内只能放具体物品，插件不支持嵌套标签或其他组。
+ * 组内可以放具体物品、标签（tag:）与其它物品组（item_pack:）：
+ * 插件会把标签展开成成员、把被引用的组并入，引用成环或指向不存在的组时
+ * 整组加载失败，由 validateItemPacks 拦住。
  */
 export function ItemPackEditor({
   packs,

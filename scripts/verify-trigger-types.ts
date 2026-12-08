@@ -17,6 +17,7 @@
 
 import {
   CRAFT_TRIGGER_TYPES,
+  RECIPE_FILTER_TRIGGER_TYPES,
   TRIGGER_GROUPS,
   TRIGGER_TYPES,
   getTriggerType,
@@ -24,11 +25,12 @@ import {
 import { zhCn } from '../src/i18n/zh_cn';
 
 /**
- * 插件 1.13.5.2 注册的触发器类型总数：
- * EventTriggerTypes 53 个（52 个 register + 1 个 registerAsync("async_player_chat")）
+ * 插件 1.16.7.0 注册的触发器类型总数：
+ * EventTriggerTypes 54 个（含 1.16.7.0 新增的 registerAsync("recipe_load")，
+ * 以及 player_take_campfire → player_take_lectern_book 的改名）
  * 加 CraftTriggerTypes 的 crafting / smithing / anvil 共 3 个。
  */
-const EXPECTED_COUNT = 56;
+const EXPECTED_COUNT = 57;
 
 let failed = 0;
 let passed = 0;
@@ -114,6 +116,24 @@ check(
     .sort(),
 );
 
+// recipes 过滤字段现在由 RECIPE_FILTER_TRIGGER_TYPES 决定（合成三类 + recipe_load）。
+// 它多出来的每一项都必须真的带配方维度，否则 recipes 写了也不会生效。
+check(
+  'RECIPE_FILTER_TRIGGER_TYPES 每一项都在 TRIGGER_TYPES 内',
+  [...RECIPE_FILTER_TRIGGER_TYPES].filter((id) => !ids.includes(id)),
+  [],
+);
+check(
+  'RECIPE_FILTER_TRIGGER_TYPES 包含全部合成类型',
+  [...CRAFT_TRIGGER_TYPES].every((id) => RECIPE_FILTER_TRIGGER_TYPES.has(id)),
+  true,
+);
+check(
+  'recipe_load 也在 recipes 过滤范围内',
+  RECIPE_FILTER_TRIGGER_TYPES.has('recipe_load'),
+  true,
+);
+
 // ---------- 变量表 ----------
 // 每个类型的上下文都提供 event（Bukkit 事件实例），这是插件侧的统一约定。
 check(
@@ -154,6 +174,27 @@ check(
   '补收 player_resource_pack_status 含 status 变量',
   getTriggerType('player_resource_pack_status')?.variables,
   ['status', 'event'],
+);
+
+// ---------- 1.16.7.0 的三项改动 ----------
+// 改名：键名跟着 PlayerTakeLecternBookEvent 走，变量表里不再有 item（插件未注入）。
+check(
+  'player_take_lectern_book 只有 event 变量',
+  getTriggerType('player_take_lectern_book')?.variables,
+  ['event'],
+);
+check('player_take_campfire 已移除', getTriggerType('player_take_campfire'), undefined);
+// 新增：配方文件注册时触发，上下文带 recipe_key。
+check(
+  'recipe_load 带 recipe_key 变量',
+  getTriggerType('recipe_load')?.variables?.includes('recipe_key'),
+  true,
+);
+// 合成器触发时 is_crafter 为 true，工作台为 false。
+check(
+  'crafting 带 is_crafter 变量',
+  getTriggerType('crafting')?.variables?.includes('is_crafter'),
+  true,
 );
 
 console.log(`\n${passed} passed, ${failed} failed`);

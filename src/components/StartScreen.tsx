@@ -4,6 +4,8 @@ import { useI18n } from '../i18n';
 interface StartScreenProps {
   onNewRecipe: () => void;
   onImportFiles: (files: File[]) => void;
+  /** 选中一个目录（服务端根目录 / plugins/ / Craftorithm 数据目录），自动识别并导入 */
+  onImportDirectory: (files: File[]) => void;
 }
 
 /**
@@ -13,10 +15,15 @@ interface StartScreenProps {
  * 目录选择用 webkitdirectory —— showDirectoryPicker 只有 Chromium 有，
  * 而这里只需要读，不需要写回权限，webkitdirectory 在所有目标浏览器上都能用。
  */
-export function StartScreen({ onNewRecipe, onImportFiles }: StartScreenProps) {
+export function StartScreen({
+  onNewRecipe,
+  onImportFiles,
+  onImportDirectory,
+}: StartScreenProps) {
   const { t } = useI18n();
   const fileRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
+  const serverRef = useRef<HTMLInputElement>(null);
 
   function pick(input: HTMLInputElement | null) {
     input?.click();
@@ -38,7 +45,20 @@ export function StartScreen({ onNewRecipe, onImportFiles }: StartScreenProps) {
             {t('start.importFolder')}
           </button>
         </div>
-        <p className="start-hint">{t('start.hint')}</p>
+        {/*
+          选服务端目录是「一次把整个服务器的配置导进来」的入口：浏览器只在本地
+          读文件，不上传，所以放在这里说明它读的是哪三个位置。
+        */}
+        <div className="start-server">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => pick(serverRef.current)}
+          >
+            {t('start.pickServer')}
+          </button>
+          <p className="start-hint">{t('start.pickServerHint')}</p>
+        </div>
       </div>
 
       {/*
@@ -78,6 +98,24 @@ export function StartScreen({ onNewRecipe, onImportFiles }: StartScreenProps) {
             /\.ya?ml$/i.test(file.name),
           );
           if (files.length > 0) onImportFiles(files);
+          event.target.value = '';
+        }}
+      />
+      {/*
+        与上面那个「导入文件夹」用的是同一个目录选择器，区别只在拿到文件之后：
+        这里交给 scanServerDirectory 定位 Craftorithm 的数据目录，
+        顶层、plugins/、数据目录三层都能直接选。
+      */}
+      <input
+        ref={serverRef}
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        type="file"
+        {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          if (files.length > 0) onImportDirectory(files);
           event.target.value = '';
         }}
       />

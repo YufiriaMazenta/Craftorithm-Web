@@ -5,6 +5,23 @@
   gap: 12px;
 }
 
+/*
+ * 配方身份这一组（文件名 / 分组 / 配方书分类）固定三列。
+ *
+ * auto-fit 在中栏 530px 宽时只排得下两列，第三个字段会孤零零掉到第二行，
+ * 右侧留出大片空白。三个字段都是短输入，三等分仍然够用。
+ * 窄屏放不下三列时退回单列。
+ */
+.field-grid-identity {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 767px) {
+  .field-grid-identity {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -63,16 +80,51 @@
   gap: 6px;
 }
 
+/*
+ * 分段按钮。
+ *
+ * 此前是全圆角胶囊（radius = 高度的一半），与项目里其它控件的 6px 圆角
+ * 不是一套语言：输入框、按钮、页签都是小圆角，只有它到处是药丸形，
+ * 成排出现时整片都是圆头，视觉噪声大。改成与控件同一档圆角后，
+ * 一排开关读起来是一组按钮而不是一堆药丸。
+ *
+ * 选中态不只靠底色：左侧多一个实心圆点，色弱用户与黑白打印都能分辨。
+ * 圆点用伪元素而不是多渲染一个节点，宽度固定，未选中时也占位，
+ * 所以切换选中不会让整排按钮抖动。
+ */
 .chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 13px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border-control);
   background: var(--surface-panel);
   font-size: 12px;
+  color: var(--text);
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.chip:hover {
+  border-color: var(--teal);
+}
+
+.chip::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--border-control);
+  background: transparent;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
 }
 
 .chip[aria-pressed="true"] {
@@ -81,9 +133,28 @@
   color: var(--teal-deep);
 }
 
+.chip[aria-pressed="true"]::before {
+  border-color: var(--teal-deep);
+  background: var(--teal-deep);
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+
+/* 带删除按钮的条目（组件保留规则里的自定义规则）：圆点换成文字本身 */
+.chip.is-static {
+  padding-left: 10px;
+}
+
+.chip.is-static::before {
+  display: none;
+}
+
 /*
  * 同样是删除操作，给到 24px（2.5.8 AA）。字形本身只有约 9×14px。
- * 负右边距把多出来的宽度吃回去，胶囊视觉尺寸基本不变。
+ * 负右边距把多出来的宽度吃回去，按钮视觉尺寸基本不变。
  */
 .chip-remove {
   display: grid;
